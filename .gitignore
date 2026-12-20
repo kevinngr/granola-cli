@@ -1,0 +1,8 @@
+bin/
+dist/
+.tmp/
+.env
+.env.local
+.claude/settings.local.json
+.vscode/
+.gocache/

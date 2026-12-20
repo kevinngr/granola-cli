@@ -1,0 +1,341 @@
+# granola
+
+Read your [Granola](https://www.granola.ai/) meetings from the terminal: list them, open one with its notes, summary and transcript, and search everything offline.
+
+One Go binary with no runtime dependencies, for macOS, Linux and Windows. Built for people and for coding agents.
+
+```console
+$ granola search pricing discount
+2 of 214 meetings match "pricing discount" (last sync 12m ago)
+
+a1b2c3d4  2026-11-28  Acme renewal call
+  [summary] - Agreed a 15% pricing discount for a two-year term
+  [transcript 14:22:07] What about pricing? If we sign for two years, is there a discount?
+
+e5f6a7b8  2026-11-20  Q4 planning
+  [notes] Follow up on the pricing discount policy
+```
+
+> **Unofficial.** Not affiliated with Granola Labs, Inc. This tool talks to Granola's private API, the one the desktop app uses. That API is undocumented and can change or break without notice.
+
+> **Status: early.** Sign-in, sync, search and reading meetings have been checked against the live service on macOS. On Linux and Windows the test suite passes in CI, but nobody has used the CLI there by hand yet.
+
+## Why
+
+The Granola MCP answers a simple question in several slow round trips: find the meeting, read the notes, search the transcript. This CLI does two things differently.
+
+- **It keeps a local copy.** `granola sync` downloads your meetings and transcripts once. After that, `granola meetings`, `granola search` and every `--cached` command answer instantly, with no network.
+- **One call returns everything.** `granola meeting <id>` gives you the people, your notes and the AI summary together, and the transcript too with `--transcript`.
+
+It is read-only by design. It cannot edit notes, folders or sharing.
+
+## Quick start
+
+```bash
+granola auth login                      # sign in through the browser, once
+granola sync                            # download meetings and transcripts
+granola search pricing discount         # search everything, offline
+granola meetings --since 7d             # list the last week
+granola meeting a1b2c3d4 --transcript   # one meeting, everything in one call
+```
+
+Run `granola sync` again whenever you want the newest meetings: it only fetches what changed.
+
+```bash
+granola sync && granola meetings --date today
+```
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `granola auth login` | Sign in through the browser. Google by default, `--provider microsoft` for Microsoft |
+| `granola auth status` | Check the session against Granola |
+| `granola auth logout` | Sign out and delete the local copy |
+| `granola meetings` | List meetings, newest first |
+| `granola meeting <id>` | Show one meeting: people, your notes and the AI summary |
+| `granola transcript <id>` | Print the full transcript |
+| `granola sync` | Download or refresh the local copy |
+| `granola search <query>` | Search titles, notes, summaries and transcripts in the local copy |
+| `granola folders` | List folders |
+| `granola workspaces` | List workspaces |
+| `granola commands` | Print the command catalog as JSON |
+| `granola licenses` | Print the license and third-party notices |
+
+Run `granola help` for the same list with every flag.
+
+### List meetings
+
+```bash
+granola meetings                             # the 20 most recent
+granola meetings --limit 50
+granola meetings --date yesterday
+granola meetings --since 2026-11-01 --until 2026-11-30
+granola meetings --search standup            # title contains "standup"
+granola meetings --attendee sarah            # name or email contains "sarah"
+granola meetings --folder "Sales Calls"      # folder name or ID
+granola meetings --workspace Acme            # workspace name or ID
+granola meetings --dedupe                    # one note per calendar event
+granola meetings --live                      # read Granola, not the local copy
+```
+
+```console
+$ granola meetings --since 7d
+ID        DATE              TITLE
+a1b2c3d4  2026-11-28 14:00  Acme renewal call
+9c8d7e6f  2026-11-27 10:30  Weekly sync
+```
+
+Filters combine. Meetings are ordered by their calendar start time.
+
+**Where the list comes from.** Once `granola sync` has run, `granola meetings` reads the local copy. That is instant, works offline, and includes the meetings teammates recorded and shared. It is as current as your last sync, and the last line of the output says when that was.
+
+| Flag | Reads | Use it when |
+| --- | --- | --- |
+| none | the local copy, or Granola before the first sync | everyday listing |
+| `--live` | Granola | you need a meeting from after the last sync, without syncing |
+| `--cached` | the local copy only | the command must never touch the network |
+
+**One call, two notes.** When two people record the same call, Granola keeps a note for each. `--dedupe` shows one per calendar event: yours if you recorded it, otherwise the first one created. In JSON, `other_recordings` on the kept note lists the IDs it left out.
+
+### Read a meeting
+
+```bash
+granola meeting a1b2c3d4                 # people, notes, summary
+granola meeting a1b2c3d4 --transcript    # and the transcript
+granola meeting a1b2c3d4 --cached        # from the local copy, no network
+```
+
+The output is Markdown: a title, the date and attendees, then `## Notes`, `## Summary` and, if asked for, `## Transcript`.
+
+### Read a transcript
+
+```bash
+granola transcript a1b2c3d4
+granola transcript a1b2c3d4 --timestamps
+granola transcript a1b2c3d4 --source them    # only the other side of the call
+```
+
+Granola records which audio source spoke, not who: the recorder's microphone, and everyone else on the call.
+
+- **In your own notes** the two sides are labeled `Me` and `Them`.
+- **In a note a teammate recorded**, the microphone is theirs. Their side carries their name, such as `Maria Lopez:`, and `Them` is everyone else, which may include you.
+
+`--source me` always means the microphone side. In JSON, `speakers` says who each `source` value is. The CLI learns which notes are yours during `granola sync`. Before the first sync, the microphone side always carries the recorder's name.
+
+### Sync and search
+
+```bash
+granola sync                       # everything; later runs only fetch what changed
+granola sync --since 3m            # only the last three months
+granola sync --no-transcripts      # notes and summaries only, much faster
+granola sync --full                # download every transcript again
+
+granola search pricing discount
+granola search onboarding --in notes         # titles, notes and summaries only
+granola search "next steps" --in transcript  # spoken words only
+granola search budget --since 30d --limit 20
+```
+
+Search is literal and case-insensitive. Every word of the query must appear close together: in the title, on one line of the notes or summary, or within three consecutive transcript lines. Results rank title matches first, then notes and summaries, then transcripts.
+
+Search covers what was synced. Run `granola sync` to pick up new meetings.
+
+### IDs and dates
+
+- **IDs** are a full meeting ID or any unique prefix of one, such as the 8 characters the listings show.
+- **Dates** are `YYYY-MM-DD`, `today`, `yesterday`, or an age such as `7d`, `2w` or `3m`. `--until` includes the whole day it names.
+
+## For scripts and agents
+
+Add `--json` or `--agent` to any command. Both write JSON to stdout.
+
+| Flag | On success | On failure |
+| --- | --- | --- |
+| `--json` | `{"ok": true, "data": ...}` | `{"ok": false, "error": {"code", "message", "hint"}}` |
+| `--agent` | the bare data | the same error object |
+
+```bash
+granola --agent meetings --since 7d | jq -r '.meetings[] | "\(.id) \(.title)"'
+granola --agent search "renewal" --limit 5
+granola --agent meeting <id> --transcript
+```
+
+JSON output carries full meeting IDs. Pass those back instead of prefixes: a full ID never needs a lookup.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | Error |
+| `2` | Wrong usage, or an ambiguous ID prefix |
+| `3` | Sign-in required, or the session was replaced |
+| `4` | Not found |
+
+`granola meetings` describes its own result:
+
+| Field | Meaning |
+| --- | --- |
+| `source` | `local` or `live`: where the list was read from |
+| `last_sync` | when the local copy was last synced. Present when `source` is `local` |
+| `complete` | `false` when meetings may be missing. See `warnings` for why |
+| `warnings` | for example: the folders could not be read, so shared meetings are missing |
+| `hidden_duplicates` | with `--dedupe`, how many notes were left out |
+
+A local listing is `complete` only after the latest sync covered the whole account without a date filter. A live listing is not when it reaches the 10,000-meeting cap, or when shared meetings could not be read.
+
+Each meeting carries these fields besides its title, date and people:
+
+| Field | Meaning |
+| --- | --- |
+| `creator` | who recorded the note. This is not the calendar organizer |
+| `recorded_by_me` | whether the note is yours. Absent before the first sync |
+| `owner_id` | the recorder's Granola user ID |
+| `calendar_event_id` | the same in every note of one calendar event. Group by it to find duplicate recordings |
+
+**Reading many meetings.** Run `granola sync` once, then add `--cached` to `granola meeting` and `granola transcript`. Each call then takes milliseconds and sends nothing to Granola.
+
+## Install
+
+macOS and Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kevinngr/granola-cli/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/kevinngr/granola-cli/main/scripts/install.ps1 | iex
+```
+
+The script downloads the binary for your machine from the [latest release](https://github.com/kevinngr/granola-cli/releases/latest), verifies it against the release checksums, and puts it on your PATH. Run it again to update.
+
+| Setting | Effect |
+| --- | --- |
+| `GRANOLA_VERSION=v0.1.0` | Install that release instead of the latest |
+| `GRANOLA_BIN_DIR=/some/dir` | Install there instead of `~/.local/bin` (Windows: `%LocalAppData%\Programs\granola`) |
+
+A setting goes in front of the shell that runs the script, for example `curl -fsSL ... | GRANOLA_VERSION=v0.1.0 sh`.
+
+**Coding agents:** do not pipe a download into a shell. Save the script to a file, read it, then run it.
+
+<details>
+<summary>Other ways to install</summary>
+
+Download a binary yourself from the [releases page](https://github.com/kevinngr/granola-cli/releases), check it against `checksums.txt`, and put it on your PATH. On macOS, a binary downloaded with a browser is quarantined: clear that with `xattr -d com.apple.quarantine granola`.
+
+With Go 1.24 or newer:
+
+```bash
+go install github.com/kevinngr/granola-cli/cmd/granola@latest
+```
+
+A binary built this way reports its version as `dev`.
+
+From a clone:
+
+```bash
+git clone https://github.com/kevinngr/granola-cli.git
+cd granola-cli
+make install        # builds and installs granola to ~/go/bin
+```
+
+</details>
+
+## Sign-in
+
+`granola auth login` opens Granola's sign-in page in your browser.
+
+1. Sign in as usual.
+2. The browser lands on a page titled "Opening Granola". Leave it open.
+3. Copy that page's full address, paste it into the terminal and press Enter.
+
+On macOS with Chrome, the CLI reads the address from the open tab itself, so step 3 is not needed. macOS asks for Automation permission the first time. `--no-auto-callback` turns this off.
+
+The CLI gets its own session. It does not read or change the desktop app's stored login.
+
+## Your data on disk
+
+| What | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Session, `credentials.json` | `~/.config/granola-cli/` | `~/.config/granola-cli/` | `%AppData%\granola-cli\` |
+| Local copy of meetings | `~/Library/Caches/granola-cli/` | `~/.cache/granola-cli/` | `%LocalAppData%\granola-cli\` |
+
+`GRANOLA_HOME=/some/dir` moves both under one directory.
+
+- **The session is stored in a private file.** The CLI uses mode `0600` on macOS and Linux. On Windows it creates files with a user-only access control list and rejects shared storage directories.
+- **The local copy is plain JSON.** It holds your notes and transcripts, so treat that directory like the meetings themselves.
+- **Each API origin has its own session.** The session is only used with the server that issued it. With `GRANOLA_API_URL` set to another server, the CLI is simply not signed in there, and never sends that server your Granola tokens.
+- **Each Granola account has its own copy.** Signing in as someone else starts from an empty copy and never shows the previous account's meetings.
+- **Signing out deletes it.** `granola auth logout` removes the session and that account's local copy together.
+
+## Running commands at the same time
+
+Commands can run in parallel, for example several agents at once. They coordinate through operating-system file locks, which are released when a process exits, even after a crash.
+
+- Sign-in, sign-out and token refresh never interleave.
+- If you sign out, or sign in again, while a command is running, that command stops with `SESSION_REPLACED` and writes nothing to the local copy. This applies even when you sign in again as the same account. Run the command again.
+- Only one `granola sync` runs per account. A second one exits at once with `SYNC_RUNNING`.
+
+## Limits
+
+- **Read-only.** No editing of notes, folders or sharing.
+- **Shared meetings need a folder.** Granola's own listing returns only the meetings you recorded. The CLI finds the ones teammates shared through the folders you can see. A shared meeting that sits in no folder is not found.
+- **A live listing is slow on a shared account.** `granola meetings --live` reads every meeting before it sorts and applies `--limit`, and Granola only returns shared meetings with their full content. Expect about 1.5 seconds per 100 shared meetings. The local copy answers the same question in a fraction of a second.
+- **The local copy is as old as the last sync.** A meeting from after it appears once you run `granola sync`, or with `--live`.
+- **IDs from the Granola MCP do not work.** The MCP server names meetings with IDs such as `not_1a2b3c`. Granola's API, which the CLI uses, has its own IDs and no way to convert. Find the meeting by title or date instead.
+- **Short IDs can cost a lookup.** After a full `granola sync`, a prefix of 8 or more characters is resolved from the local copy for free. A shorter prefix, or any prefix before a full sync, is first checked against the whole account.
+- **No upcoming meetings.** Only meetings that already have a note.
+- **Speakers are not named.** A transcript has two sides only: the recorder's microphone, and everyone else.
+
+## Troubleshooting
+
+| Problem | What to do |
+| --- | --- |
+| `AUTH_REQUIRED` | Run `granola auth login` |
+| `NOT_SYNCED` | Run `granola sync` before searching |
+| `AMBIGUOUS_ID` | Use more characters of the ID |
+| `UNSUPPORTED_ID` | That ID comes from the Granola MCP. Find the meeting with `granola meetings --search` or `--date` |
+| `LOOKUP_INCOMPLETE` | The CLI could not check every meeting for a short ID. Use the full ID, or run `granola sync` |
+| `SESSION_REPLACED` | The session changed while the command ran. Run it again |
+| `AMBIGUOUS_WORKSPACE` | Two workspaces share that name. Use the ID from `granola workspaces` |
+| `RATE_LIMITED` | Granola asked the CLI to wait longer than it will. Wait, then run the command again |
+| `API_ERROR` or "unexpected response" | Granola's private API may have changed. Retry, then run with `GRANOLA_DEBUG=1` |
+
+`GRANOLA_DEBUG=1` logs each API request to stderr: path, status, size and duration. `GRANOLA_DEBUG=2` also logs the start of each response body, which contains meeting content, so check it before sharing. Tokens and sign-in responses are never logged.
+
+## Development
+
+```bash
+make build     # bin/granola
+make check     # gofmt, vet and tests
+make cross     # one binary per platform in dist/
+make dist      # the release files: every binary plus checksums.txt
+```
+
+The tests run against a simulated Granola server, so they need no account and no network.
+
+| Path | Contents |
+| --- | --- |
+| `cmd/granola` | Entry point |
+| `internal/cli` | Commands, flags and output |
+| `internal/api` | Client for Granola's private API |
+| `internal/auth` | Browser sign-in and token refresh |
+| `internal/store` | The local copy and search |
+| `internal/render` | Notes and summaries to Markdown |
+| `internal/lock` | Cross-process file locks |
+| `internal/config` | File locations and the stored session |
+
+### Releasing
+
+Push a tag such as `v0.1.0`. The release workflow runs the checks, builds the binaries for macOS, Linux and Windows on Intel and ARM, and publishes them with `checksums.txt`.
+
+To try an installer change before tagging:
+
+```bash
+make dist && GRANOLA_DIST_DIR=dist sh scripts/install.sh
+```
+
+## License
+
+[MIT](LICENSE). Third-party license texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
