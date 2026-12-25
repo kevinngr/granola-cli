@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -195,15 +196,23 @@ func (a *app) config(args []string) int {
 }
 
 // isTerminal reports whether a stream is a terminal, as far as the standard
-// library can tell: it is a character device. /dev/null is one too, which is
-// harmless here, because reading it ends at once and that is not an answer.
+// library can tell: it is a character device other than /dev/null, where
+// nobody would see the question. On Windows os.SameFile cannot tell a console
+// from the null device, so there every character device counts.
 var isTerminal = func(stream any) bool {
 	f, ok := stream.(*os.File)
 	if !ok {
 		return false
 	}
 	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(info, null)
 }
 
 // setup asks the one question an install has, whether to turn on auto sync,

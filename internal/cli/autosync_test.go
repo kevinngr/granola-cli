@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -421,6 +423,20 @@ func TestSetupNeverAsksWithoutATerminal(t *testing.T) {
 	}
 	if got := chosen(t); got != "not chosen" {
 		t.Errorf("auto sync is %s without a question or a variable", got)
+	}
+}
+
+func TestTheNullDeviceIsNotATerminal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the standard library cannot tell a console from the null device on Windows")
+	}
+	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	if isTerminal(null) {
+		t.Error("output sent to the null device counts as a terminal, so setup would ask a question nobody sees")
 	}
 }
 

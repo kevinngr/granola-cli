@@ -105,14 +105,16 @@ esac
 # granola setup stores the answer to one question: whether to turn on auto
 # sync, which makes granola meetings and granola search check Granola for new
 # meetings before they answer. It asks only a person at a terminal, and only
-# until they have answered once. Under `curl | sh` stdin is this script, so
-# the terminal is opened by name, and only when the output goes to one too:
-# a script or an agent is never left waiting. GRANOLA_AUTO_SYNC answers in
-# the person's place. A release from before auto sync has no setup command.
+# until they have answered once. Under `curl | sh` stdin is a pipe that holds
+# this script, so the terminal is opened by name, and only when the output
+# goes to one too. Any other stdin that is not a terminal, such as /dev/null,
+# means nobody is there to answer, and setup does not ask. GRANOLA_AUTO_SYNC
+# answers in the person's place. A release from before auto sync has no setup
+# command.
 if "$BIN_DIR/granola" commands 2>/dev/null | grep -q '"setup"'; then
 	if [ -t 0 ]; then
 		"$BIN_DIR/granola" setup
-	elif [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
+	elif [ -p /dev/stdin ] && [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
 		"$BIN_DIR/granola" setup </dev/tty
 	else
 		"$BIN_DIR/granola" setup </dev/null

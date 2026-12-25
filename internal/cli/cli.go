@@ -94,6 +94,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if rest[0] == "search" {
 		return a.search(rest[1:])
 	}
+	// Setup waits for an answer, and Ctrl+C at the question has to end it.
+	if rest[0] == "setup" {
+		return a.setup(rest[1:])
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
@@ -116,8 +120,6 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return a.sync(ctx, rest)
 	case "config":
 		return a.config(rest)
-	case "setup":
-		return a.setup(rest)
 	case "folders":
 		return a.folders(ctx, rest)
 	case "workspaces":
