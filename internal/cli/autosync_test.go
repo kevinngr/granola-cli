@@ -385,6 +385,7 @@ func TestSetupAsksAPersonOnce(t *testing.T) {
 		{"yes", "Yes\n", "on"},
 		{"no", "n\n", "off"},
 		{"input that ends is no answer", "", "not chosen"},
+		{"a line that ends without enter is no answer", " ", "not chosen"},
 		{"another word is no answer", "later\n", "not chosen"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -409,6 +410,26 @@ func TestSetupAsksAPersonOnce(t *testing.T) {
 				t.Errorf("a second setup changed auto sync to %s", got)
 			}
 		})
+	}
+}
+
+func TestSetupStoresNothingWhenTheQuestionCannotBeWritten(t *testing.T) {
+	setup(t)
+	t.Setenv(autoSyncVar, "")
+	previous := isTerminal
+	isTerminal = func(any) bool { return true }
+	t.Cleanup(func() { isTerminal = previous })
+	failed := writerFunc(func([]byte) (int, error) { return 0, io.ErrClosedPipe })
+	typed := strings.NewReader("\n")
+	var stderr bytes.Buffer
+	if code := Run([]string{"setup"}, typed, failed, &stderr); code != exitError || !strings.Contains(stderr.String(), io.ErrClosedPipe.Error()) {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	if typed.Len() != 1 {
+		t.Error("setup read an answer to a question nobody saw")
+	}
+	if got := chosen(t); got != "not chosen" {
+		t.Errorf("auto sync is %s after a question nobody saw", got)
 	}
 }
 

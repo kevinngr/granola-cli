@@ -241,12 +241,14 @@ func (a *app) setup(args []string) int {
 		choice = &on
 	case choice != nil:
 	case !a.json && isTerminal(a.in) && isTerminal(a.out):
-		fmt.Fprintf(a.out, "\nAuto sync: before granola meetings or granola search answers, check Granola for\nnew meetings, %s.\nTurn it on? [Y/n] ", autoSyncRule)
-		line, _ := bufio.NewReader(a.in).ReadString('\n')
+		if _, err := fmt.Fprintf(a.out, "\nAuto sync: before granola meetings or granola search answers, check Granola for\nnew meetings, %s.\nTurn it on? [Y/n] ", autoSyncRule); err != nil {
+			return a.outputStatus(err, exitOK)
+		}
+		line, err := bufio.NewReader(a.in).ReadString('\n')
 		// Input that ends without a line is no answer, and leaves the
 		// question for the next install. Enter alone takes the default.
 		switch answer := strings.ToLower(strings.TrimSpace(line)); {
-		case line == "":
+		case err != nil:
 			fmt.Fprintln(a.out)
 		case answer == "", answer == "y", answer == "yes":
 			on := true
