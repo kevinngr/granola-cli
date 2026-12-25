@@ -246,12 +246,13 @@ The README has the details under [For scripts and agents](README.md#for-scripts-
 | `AUTH_REQUIRED` | Run `granola auth login` |
 | `NOT_SYNCED` | Run `granola sync` before `granola search` |
 | `Warning: Auto sync failed ...` | The command still answered, from the older local copy. The warning names the cause, for example no connection. `granola config auto-sync off` stops the attempts |
+| `Warning: Auto sync is waiting for you to run granola sync once ...` | The local copy was last synced by release 0.1.0. Run `granola sync` once |
 
 The README covers more error codes under [Troubleshooting](README.md#troubleshooting).
 
 ## Update and uninstall
 
-**Update:** repeat steps 2 and 3, with the same `GRANOLA_BIN_DIR` if you set one. The session, the settings and the local copy stay. The installer only replaces a binary in the folder it installs to. A copy from somewhere else, such as one built with `go install`, stays where it is and may still come first on your PATH.
+**Update:** repeat steps 2 and 3, with the same `GRANOLA_BIN_DIR` if you set one. The session, the settings and the local copy stay. After an update from release 0.1.0, run `granola sync` once: auto sync waits for it, because 0.1.0 did not record what its sync covered. The installer only replaces a binary in the folder it installs to. A copy from somewhere else, such as one built with `go install`, stays where it is and may still come first on your PATH.
 
 **Uninstall** on macOS and Linux:
 

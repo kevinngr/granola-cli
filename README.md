@@ -169,8 +169,9 @@ granola config                 # show the setting
 
 - **It repeats your last sync.** After `granola sync --since 3m` or `granola sync --no-transcripts`, an automatic sync keeps to the same limits. It never downloads more than you chose to keep.
 - **It needs a first sync.** Auto sync refreshes a local copy. It does not make one: run `granola sync` once.
+- **A copy from release 0.1.0 needs one more.** That release did not record what its sync covered. Until you run `granola sync` once on a newer release, auto sync sends nothing and the command shows a warning that says so.
 - **`--cached` never syncs.** `granola meetings --cached`, `granola meeting <id> --cached` and `granola transcript <id> --cached` send nothing to Granola, with auto sync on or off.
-- **A failed sync does not stop the command.** Offline, for example, the command answers from the copy it has and puts a warning above the result, and in `warnings` in JSON. It tries again after 5 minutes.
+- **A failed sync does not stop the command.** Offline, for example, the command answers from the copy it has and puts a warning above the result, and in `warnings` in JSON. It tries again after 5 minutes. A sync that worked only in part, for example when one transcript failed to download, shows its warnings the same way.
 - **What it costs.** Each sync asks Granola for the whole list of meetings again: one request per 100 meetings you recorded, one per 50 shared with you, and one per new or changed transcript. The larger the account, the longer that one command waits.
 
 The installer asks about auto sync once, when a person runs it at a terminal. See [Install](#install).
@@ -230,7 +231,7 @@ Each meeting carries these fields besides its title, date and people:
 
 **Reading many meetings.** Run `granola sync` once, then add `--cached` to `granola meeting` and `granola transcript`. Each call then takes milliseconds and sends nothing to Granola.
 
-**Auto sync.** With [auto sync](#auto-sync) on, `granola meetings` and `granola search` may sync before they answer. Their JSON is the same. When that sync failed, `warnings` says so and the data comes from the older copy. `granola search` carries `warnings` only then.
+**Auto sync.** With [auto sync](#auto-sync) on, `granola meetings` and `granola search` may sync before they answer. Their JSON is the same. `warnings` says when that sync failed, when it worked only in part, and when auto sync is waiting for one `granola sync`. After a failed sync the data comes from the older copy. `granola search` has a `warnings` field only when there is a warning.
 
 ## Install
 
@@ -343,6 +344,7 @@ Commands can run in parallel, for example several agents at once. They coordinat
 | `AUTH_REQUIRED` | Run `granola auth login` |
 | `NOT_SYNCED` | Run `granola sync` before searching |
 | `Warning: Auto sync failed ...` | The command still answered, from the older local copy. The warning names the cause. `granola config auto-sync off` stops the attempts |
+| `Warning: Auto sync is waiting for you to run granola sync once ...` | The local copy was last synced by release 0.1.0, which did not record what its sync covered. Run `granola sync` once |
 | `AMBIGUOUS_ID` | Use more characters of the ID |
 | `UNSUPPORTED_ID` | That ID comes from the Granola MCP. Find the meeting with `granola meetings --search` or `--date` |
 | `LOOKUP_INCOMPLETE` | The CLI could not check every meeting for a short ID. Use the full ID, or run `granola sync` |
