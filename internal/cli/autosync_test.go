@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -275,6 +276,31 @@ func TestAutoSyncYieldsToARunningSync(t *testing.T) {
 	// The other sync is the attempt. This one must not delay the next.
 	if !st.State().AutoTried.IsZero() {
 		t.Error("yielding to a running sync was recorded as a failed attempt")
+	}
+}
+
+func TestAutoSyncLooksAgainUnderTheSyncLock(t *testing.T) {
+	fake := setup(t)
+	mustRun(t, "config", "auto-sync", "on")
+	// The command found an old copy, and this sync finished before the
+	// automatic one took the lock.
+	mustRun(t, "sync", "--no-transcripts", "--since", "2026-11-01")
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	synced := st.State().LastSync
+	before := fake.requests.Load()
+	a := &app{in: strings.NewReader(""), out: io.Discard, err: io.Discard}
+	warnings, err := a.autoSync(t.Context(), st)
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("warnings %q, error %v; want neither", warnings, err)
+	}
+	if after := fake.requests.Load(); after != before {
+		t.Errorf("a copy synced in the meantime made %d requests, want 0", after-before)
+	}
+	if state := st.State(); !state.LastSync.Equal(synced) || !state.NoTranscripts || state.Since != "2026-11-01" {
+		t.Errorf("state after the automatic sync = %+v, want the manual sync's", state)
 	}
 }
 

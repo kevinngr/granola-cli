@@ -83,7 +83,7 @@ func (a *app) sync(ctx context.Context, args []string) int {
 			fmt.Fprintf(a.err, format+"\n", v...)
 		}
 	}
-	result, err := syncAccount(ctx, client, st, scope, progress)
+	result, err := syncAccount(ctx, client, st, func() (syncScope, error) { return scope, nil }, progress)
 	if errors.Is(err, store.ErrSyncRunning) {
 		return a.fail("SYNC_RUNNING", "Another granola sync is already running for this account.", "Wait for it to finish, then run the command again.", exitError)
 	}
@@ -97,11 +97,9 @@ func (a *app) sync(ctx context.Context, args []string) int {
 	return a.ok(result, text)
 }
 
-func syncAccount(ctx context.Context, client *api.Client, st *store.Store, scope syncScope, progress func(string, ...any)) (*syncResult, error) {
-	dates, err := scope.dates()
-	if err != nil {
-		return nil, err
-	}
+// syncAccount asks for the scope once it holds the sync lock, so a scope that
+// comes from the stored state is the one the last finished sync left there.
+func syncAccount(ctx context.Context, client *api.Client, st *store.Store, lockedScope func() (syncScope, error), progress func(string, ...any)) (*syncResult, error) {
 	if err := checkStoreSession(client, st); err != nil {
 		return nil, err
 	}
@@ -110,6 +108,14 @@ func syncAccount(ctx context.Context, client *api.Client, st *store.Store, scope
 		return nil, err
 	}
 	defer releaseSync()
+	scope, err := lockedScope()
+	if err != nil {
+		return nil, err
+	}
+	dates, err := scope.dates()
+	if err != nil {
+		return nil, err
+	}
 
 	// The account's own meetings, with notes and summaries.
 	pendingFolders := foldersAsync(ctx, client)

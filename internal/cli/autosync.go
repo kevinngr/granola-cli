@@ -19,6 +19,13 @@ import (
 // reads it syncs first, when auto sync is on. A failed attempt waits as long.
 const autoSyncAfter = 5 * time.Minute
 
+// errNotDue and errScopeUnknown stop an automatic sync that holds the sync
+// lock and finds that it must not run.
+var (
+	errNotDue       = errors.New("the local copy is no longer due for a sync")
+	errScopeUnknown = errors.New("the last sync did not save its scope")
+)
+
 // autoSyncVar answers the install question without asking it.
 const autoSyncVar = "GRANOLA_AUTO_SYNC"
 
@@ -44,8 +51,11 @@ func autoSyncDue(st *store.Store) (bool, error) {
 // Only Ctrl+C and a replaced session end the command.
 func (a *app) autoSync(ctx context.Context, st *store.Store) (warnings []string, err error) {
 	state := st.State()
+	scopeUnknown := func() []string {
+		return []string{fmt.Sprintf("Auto sync is waiting for you to run granola sync once, because the last sync was made by an older version that did not record what it covered. This shows the local copy synced %s.", age(state.LastSync))}
+	}
 	if !state.ScopeSaved {
-		return []string{fmt.Sprintf("Auto sync is waiting for you to run granola sync once, because the last sync was made by an older version that did not record what it covered. This shows the local copy synced %s.", age(state.LastSync))}, nil
+		return scopeUnknown(), nil
 	}
 	if !a.json {
 		fmt.Fprintln(a.err, "Checking Granola for new meetings...")
@@ -58,16 +68,37 @@ func (a *app) autoSync(ctx context.Context, st *store.Store) (warnings []string,
 			fmt.Fprintf(a.err, format+"\n", v...)
 		}
 	}
+	// Another sync may have finished since the state was read, so what to do
+	// is decided again under the sync lock.
+	lockedScope := func() (syncScope, error) {
+		due, err := autoSyncDue(st)
+		if err != nil {
+			return syncScope{}, err
+		}
+		if !due {
+			return syncScope{}, errNotDue
+		}
+		state = st.State()
+		if !state.ScopeSaved {
+			return syncScope{}, errScopeUnknown
+		}
+		return syncScope{since: state.Since, noTranscripts: state.NoTranscripts}, nil
+	}
 	var result *syncResult
 	client, err := api.New()
 	if err == nil {
-		result, err = syncAccount(ctx, client, st, syncScope{since: state.Since, noTranscripts: state.NoTranscripts}, progress)
+		result, err = syncAccount(ctx, client, st, lockedScope, progress)
 	}
 	switch {
+	case ctx.Err() != nil:
+		// Also after a sync that succeeded: Ctrl+C can arrive as it commits.
+		return nil, ctx.Err()
 	case err == nil:
 		return result.Warnings, nil
-	case ctx.Err() != nil:
-		return nil, ctx.Err()
+	case errors.Is(err, errNotDue):
+		return nil, nil
+	case errors.Is(err, errScopeUnknown):
+		return scopeUnknown(), nil
 	case errors.Is(err, auth.ErrSessionReplaced):
 		return nil, err
 	case errors.Is(err, store.ErrSyncRunning):
