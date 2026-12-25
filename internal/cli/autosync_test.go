@@ -197,6 +197,67 @@ func TestAutoSyncFailureAnswersFromTheLocalCopy(t *testing.T) {
 	}
 }
 
+// wantWarning runs a command as text and as JSON, and requires the one
+// warning in both. prepare runs before each.
+func wantWarning(t *testing.T, want string, prepare func(), command ...string) {
+	t.Helper()
+	prepare()
+	if out := mustRun(t, command...); strings.Count(out, "Warning: ") != 1 || !strings.Contains(out, want) {
+		t.Errorf("granola %s: want one warning with %q:\n%s", strings.Join(command, " "), want, out)
+	}
+	prepare()
+	var data struct {
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(mustRun(t, append([]string{"--agent"}, command...)...)), &data); err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Warnings) != 1 || !strings.Contains(data.Warnings[0], want) {
+		t.Errorf("granola %s as JSON: warnings = %q, want one with %q", strings.Join(command, " "), data.Warnings, want)
+	}
+}
+
+func TestAutoSyncWaitsWhenTheLastSyncDidNotSaveItsScope(t *testing.T) {
+	fake := setup(t)
+	mustRun(t, "sync", "--no-transcripts")
+	mustRun(t, "config", "auto-sync", "on")
+	st := ageLocalCopy(t, time.Hour)
+	// What an older version leaves behind after the same sync.
+	state := st.State()
+	state.NoTranscripts, state.ScopeSaved = false, false
+	if err := st.SaveState(state); err != nil {
+		t.Fatal(err)
+	}
+
+	before := fake.requests.Load()
+	for _, command := range [][]string{{"meetings"}, {"search", "planning"}} {
+		wantWarning(t, "run granola sync once", func() {}, command...)
+	}
+	if after := fake.requests.Load(); after != before {
+		t.Fatalf("a copy of unknown scope made %d requests, want 0", after-before)
+	}
+
+	mustRun(t, "sync", "--no-transcripts")
+	ageLocalCopy(t, time.Hour)
+	if out := mustRun(t, "meetings"); strings.Contains(out, "Warning") {
+		t.Errorf("listing after a manual sync still warns:\n%s", out)
+	}
+	if time.Since(st.State().LastSync) > time.Minute {
+		t.Error("the automatic sync did not run after a manual sync")
+	}
+}
+
+func TestAutoSyncShowsTheWarningsOfAPartialSync(t *testing.T) {
+	fake := setup(t)
+	mustRun(t, "sync")
+	mustRun(t, "config", "auto-sync", "on")
+	fake.listBody.Store(listingWithNewMeeting)
+	fake.failTranscripts.Store(true)
+	for _, command := range [][]string{{"meetings"}, {"search", "budget"}} {
+		wantWarning(t, "1 transcripts failed to download", func() { ageLocalCopy(t, time.Hour) }, command...)
+	}
+}
+
 func TestAutoSyncYieldsToARunningSync(t *testing.T) {
 	setup(t)
 	mustRun(t, "sync")

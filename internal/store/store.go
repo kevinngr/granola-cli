@@ -79,6 +79,10 @@ type State struct {
 	// person chose to keep.
 	Since         string `json:"since,omitempty"`
 	NoTranscripts bool   `json:"no_transcripts,omitempty"`
+	// ScopeSaved records that the last sync saved its scope. It is absent
+	// after a sync by a version that did not, and then Since and
+	// NoTranscripts say nothing about what that sync left out.
+	ScopeSaved bool `json:"scope_saved,omitempty"`
 	// AutoTried is when an automatic sync last failed. The next one waits as
 	// long after a failure as after a sync.
 	AutoTried time.Time `json:"auto_tried,omitzero"`

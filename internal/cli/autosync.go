@@ -40,9 +40,13 @@ func autoSyncDue(st *store.Store) (bool, error) {
 // autoSync brings the local copy up to date before a command reads it. It
 // repeats the scope of the last sync. A failure does not stop the command:
 // it comes back as a warning, and the command answers from the copy it has.
+// The warnings of a sync that succeeded only partly come back the same way.
 // Only Ctrl+C and a replaced session end the command.
-func (a *app) autoSync(ctx context.Context, st *store.Store) (warning string, err error) {
+func (a *app) autoSync(ctx context.Context, st *store.Store) (warnings []string, err error) {
 	state := st.State()
+	if !state.ScopeSaved {
+		return []string{fmt.Sprintf("Auto sync is waiting for you to run granola sync once, because the last sync was made by an older version that did not record what it covered. This shows the local copy synced %s.", age(state.LastSync))}, nil
+	}
 	if !a.json {
 		fmt.Fprintln(a.err, "Checking Granola for new meetings...")
 	}
@@ -54,26 +58,27 @@ func (a *app) autoSync(ctx context.Context, st *store.Store) (warning string, er
 			fmt.Fprintf(a.err, format+"\n", v...)
 		}
 	}
+	var result *syncResult
 	client, err := api.New()
 	if err == nil {
-		_, err = syncAccount(ctx, client, st, syncScope{since: state.Since, noTranscripts: state.NoTranscripts}, progress)
+		result, err = syncAccount(ctx, client, st, syncScope{since: state.Since, noTranscripts: state.NoTranscripts}, progress)
 	}
 	switch {
 	case err == nil:
-		return "", nil
+		return result.Warnings, nil
 	case ctx.Err() != nil:
-		return "", ctx.Err()
+		return nil, ctx.Err()
 	case errors.Is(err, auth.ErrSessionReplaced):
-		return "", err
+		return nil, err
 	case errors.Is(err, store.ErrSyncRunning):
-		return fmt.Sprintf("Another granola sync is running, so this shows the local copy synced %s.", age(state.LastSync)), nil
+		return []string{fmt.Sprintf("Another granola sync is running, so this shows the local copy synced %s.", age(state.LastSync))}, nil
 	}
 	noteFailedAutoSync(ctx, st)
 	cause := err.Error()
 	if errors.Is(err, api.ErrNotAuthenticated) {
 		cause = "the Granola session has ended. Run granola auth login."
 	}
-	return fmt.Sprintf("Auto sync failed, so this shows the local copy synced %s. Cause: %s", age(state.LastSync), cause), nil
+	return []string{fmt.Sprintf("Auto sync failed, so this shows the local copy synced %s. Cause: %s", age(state.LastSync), cause)}, nil
 }
 
 // noteFailedAutoSync records the attempt, so a machine that is offline waits

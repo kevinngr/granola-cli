@@ -585,13 +585,11 @@ func (a *app) meetings(ctx context.Context, args []string) int {
 			return a.failErr(err)
 		}
 		if due {
-			warning, err := a.autoSync(ctx, st)
+			synced, err := a.autoSync(ctx, st)
 			if err != nil {
 				return a.failErr(err)
 			}
-			if warning != "" {
-				warnings = append(warnings, warning)
-			}
+			warnings = append(warnings, synced...)
 			state, index = st.State(), st.Index()
 		}
 	}
@@ -1053,12 +1051,12 @@ func (a *app) search(args []string) int {
 	if err != nil {
 		return a.failErr(err)
 	}
-	warning := ""
+	var warnings []string
 	if due {
 		// Only this sync talks to Granola, so only it turns Ctrl+C into a
 		// cancellation. The search after it keeps the OS's handling.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		warning, err = a.autoSync(ctx, st)
+		warnings, err = a.autoSync(ctx, st)
 		stop()
 		if err != nil {
 			return a.failErr(err)
@@ -1099,8 +1097,8 @@ func (a *app) search(args []string) int {
 	}
 
 	var b strings.Builder
-	if warning != "" {
-		fmt.Fprintf(&b, "Warning: %s\n\n", warning)
+	for _, w := range warnings {
+		fmt.Fprintf(&b, "Warning: %s\n\n", w)
 	}
 	fmt.Fprintf(&b, "%d of %d meetings match %s (last sync %s)\n", total, len(meetings), describeTerms(terms), age(state.LastSync))
 	if hint != "" {
@@ -1123,8 +1121,8 @@ func (a *app) search(args []string) int {
 	if hint != "" {
 		data["hint"] = hint
 	}
-	if warning != "" {
-		data["warnings"] = []string{warning}
+	if len(warnings) > 0 {
+		data["warnings"] = warnings
 	}
 	return a.result(st.Generation(), data, b.String())
 }

@@ -232,6 +232,7 @@ func syncAccount(ctx context.Context, client *api.Client, st *store.Store, scope
 		state.FullSync = state.LastSync
 	}
 	state.Since, state.NoTranscripts, state.AutoTried = scope.since, scope.noTranscripts, time.Time{}
+	state.ScopeSaved = true
 	if owner := soleOwner(listed); owner != "" {
 		state.Owner = owner
 	}
