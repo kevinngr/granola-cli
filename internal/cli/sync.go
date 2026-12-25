@@ -41,6 +41,23 @@ type syncResult struct {
 	Warnings []string `json:"warnings"`
 }
 
+// syncScope is what one sync covers, as it was asked for.
+type syncScope struct {
+	// since is the --since value as typed, so an age such as 3m is counted
+	// from the day of each sync that repeats it. Empty is the whole account.
+	since         string
+	noTranscripts bool
+	// full downloads every transcript again.
+	full bool
+}
+
+func (s syncScope) dates() (dateRange, error) {
+	if s.since == "" {
+		return dateRange{}, nil
+	}
+	return parseRange(map[string]string{"since": s.since})
+}
+
 func (a *app) sync(ctx context.Context, args []string) int {
 	flags, pos, err := parseFlags(args, map[string]bool{"since": true, "no-transcripts": false, "full": false})
 	if err != nil {
@@ -49,10 +66,10 @@ func (a *app) sync(ctx context.Context, args []string) int {
 	if len(pos) > 0 {
 		return a.usageErr(fmt.Errorf("unexpected argument %q", pos[0]))
 	}
-	dates, err := parseRange(flags)
-	if err != nil {
+	if _, err := parseRange(flags); err != nil {
 		return a.usageErr(err)
 	}
+	scope := syncScope{since: flags["since"], noTranscripts: flags["no-transcripts"] != "", full: flags["full"] != ""}
 	client, err := api.New()
 	if err != nil {
 		return a.failErr(err)
@@ -66,7 +83,7 @@ func (a *app) sync(ctx context.Context, args []string) int {
 			fmt.Fprintf(a.err, format+"\n", v...)
 		}
 	}
-	result, err := syncAccount(ctx, client, st, dates, flags["full"] != "", flags["no-transcripts"] == "", progress)
+	result, err := syncAccount(ctx, client, st, scope, progress)
 	if errors.Is(err, store.ErrSyncRunning) {
 		return a.fail("SYNC_RUNNING", "Another granola sync is already running for this account.", "Wait for it to finish, then run the command again.", exitError)
 	}
@@ -80,7 +97,11 @@ func (a *app) sync(ctx context.Context, args []string) int {
 	return a.ok(result, text)
 }
 
-func syncAccount(ctx context.Context, client *api.Client, st *store.Store, dates dateRange, full, withTranscripts bool, progress func(string, ...any)) (*syncResult, error) {
+func syncAccount(ctx context.Context, client *api.Client, st *store.Store, scope syncScope, progress func(string, ...any)) (*syncResult, error) {
+	dates, err := scope.dates()
+	if err != nil {
+		return nil, err
+	}
 	if err := checkStoreSession(client, st); err != nil {
 		return nil, err
 	}
@@ -169,7 +190,7 @@ func syncAccount(ctx context.Context, client *api.Client, st *store.Store, dates
 		return nil, err
 	}
 	defer stage.Close()
-	fetched, failed, stageErr := stageMeetings(ctx, client, st, stage, meetings, full, withTranscripts, progress)
+	fetched, failed, stageErr := stageMeetings(ctx, client, st, stage, meetings, scope.full, !scope.noTranscripts, progress)
 
 	releaseSession, err := lockSignIn(ctx, st.Generation())
 	if err != nil {
@@ -210,6 +231,7 @@ func syncAccount(ctx context.Context, client *api.Client, st *store.Store, dates
 	if !state.Partial {
 		state.FullSync = state.LastSync
 	}
+	state.Since, state.NoTranscripts, state.AutoTried = scope.since, scope.noTranscripts, time.Time{}
 	if owner := soleOwner(listed); owner != "" {
 		state.Owner = owner
 	}

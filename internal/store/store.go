@@ -74,6 +74,14 @@ type State struct {
 	// account's own meetings. It tells the user's notes from the ones other
 	// people recorded and shared.
 	Owner string `json:"owner,omitempty"`
+	// Since and NoTranscripts are the scope of the last sync, as it was asked
+	// for. An automatic sync repeats it, so it never downloads more than the
+	// person chose to keep.
+	Since         string `json:"since,omitempty"`
+	NoTranscripts bool   `json:"no_transcripts,omitempty"`
+	// AutoTried is when an automatic sync last failed. The next one waits as
+	// long after a failure as after a sync.
+	AutoTried time.Time `json:"auto_tried,omitzero"`
 }
 
 // Complete also works with state files written before Partial was recorded.

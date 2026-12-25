@@ -10,6 +10,8 @@
 #   GRANOLA_BIN_DIR   where to put the binary (default: ~/.local/bin)
 #   GRANOLA_DIST_DIR  install from a local directory of release files instead
 #                     of downloading (used to test a build before releasing)
+#   GRANOLA_AUTO_SYNC on or off: answers the auto sync question, so it is not
+#                     asked (see the end of this script)
 set -eu
 
 REPO="kevinngr/granola-cli"
@@ -20,6 +22,11 @@ fail() {
 	echo "install: $*" >&2
 	exit 1
 }
+
+case "${GRANOLA_AUTO_SYNC:-}" in
+"" | on | off) ;;
+*) fail "GRANOLA_AUTO_SYNC is on or off, not \"$GRANOLA_AUTO_SYNC\"." ;;
+esac
 
 case "$(uname -s)" in
 Darwin) os=darwin ;;
@@ -94,4 +101,23 @@ case ":$PATH:" in
 *":$BIN_DIR:"*) ;;
 *) echo "Add it to your PATH: export PATH=\"$BIN_DIR:\$PATH\"" ;;
 esac
+
+# granola setup stores the answer to one question: whether to turn on auto
+# sync, which makes granola meetings and granola search check Granola for new
+# meetings before they answer. It asks only a person at a terminal, and only
+# until they have answered once. Under `curl | sh` stdin is this script, so
+# the terminal is opened by name, and only when the output goes to one too:
+# a script or an agent is never left waiting. GRANOLA_AUTO_SYNC answers in
+# the person's place. A release from before auto sync has no setup command.
+if "$BIN_DIR/granola" commands 2>/dev/null | grep -q '"setup"'; then
+	if [ -t 0 ]; then
+		"$BIN_DIR/granola" setup
+	elif [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
+		"$BIN_DIR/granola" setup </dev/tty
+	else
+		"$BIN_DIR/granola" setup </dev/null
+	fi
+elif [ -n "${GRANOLA_AUTO_SYNC:-}" ]; then
+	echo "This release has no auto sync, so GRANOLA_AUTO_SYNC was ignored."
+fi
 echo "Next: granola auth login"
