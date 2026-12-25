@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>granola-cli social preview</title>
+<!--
+  Source for the repo image. Render at 1280x640:
+  chrome --headless=new --hide-scrollbars --force-device-scale-factor=2 \
+    --window-size=1280,640 --screenshot=social-preview@2x.png social-preview.html
+  Fonts are macOS system faces (Superclarendon, Helvetica Neue, JetBrains Mono).
+-->
+<style>
+  :root {
+    --ink: #292929;
+    --ink-strong: #0e0f0c;
+    --soft: #4e4d4b;
+    --muted: #72726e;
+    --paper: #ffffff;
+    --card: #f7f7f2;
+    --hairline: rgba(71, 67, 42, 0.2);
+    --olive: #5b6f00;
+    --lime: #c3d341;
+    --lime-deep: #b2c248;
+    --serif: "Superclarendon", "Charter", Georgia, serif;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: "JetBrains Mono", "SF Mono", Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    width: 1280px;
+    height: 640px;
+    overflow: hidden;
+    background: var(--paper);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .stage {
+    position: relative;
+    width: 1280px;
+    height: 640px;
+    overflow: hidden;
+  }
+
+  /* Left column */
+
+  .copy {
+    position: absolute;
+    left: 72px;
+    top: 0;
+    width: 500px;
+    height: 640px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .mark {
+    position: absolute;
+    left: 72px;
+    top: 56px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font: 600 21px/1 var(--sans);
+    letter-spacing: -0.01em;
+  }
+
+  .mark svg { display: block; }
+
+  h1 {
+    margin: 22px 0 0;
+    font: 300 68px/1 var(--serif);
+    letter-spacing: -0.035em;
+    color: var(--ink);
+  }
+
+  .sub {
+    margin: 30px 0 0;
+    max-width: 440px;
+    font: 400 23px/1.36 var(--sans);
+    letter-spacing: -0.005em;
+    color: var(--ink-strong);
+  }
+
+  .pills {
+    display: flex;
+    gap: 10px;
+    margin-top: 34px;
+  }
+
+  .pill {
+    padding: 11px 18px 12px;
+    border: 1px solid var(--ink);
+    border-radius: 999px;
+    font: 500 16px/1 var(--sans);
+    white-space: nowrap;
+  }
+
+  .pill.solid {
+    border-color: var(--olive);
+    background: var(--olive);
+    color: #fcfcf8;
+  }
+
+  .fineprint {
+    position: absolute;
+    left: 72px;
+    bottom: 50px;
+    font: 400 15px/1 var(--sans);
+    color: var(--muted);
+    letter-spacing: 0.01em;
+  }
+
+  /* Right side: lime notebook tile behind a window card */
+
+  .tile {
+    position: absolute;
+    left: 760px;
+    top: 52px;
+    width: 520px;
+    height: 588px;
+    background-color: var(--lime);
+    background-image:
+      repeating-linear-gradient(90deg, rgba(41, 41, 41, 0.07) 0 1px, transparent 1px 44px);
+  }
+
+  .tile::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 104px;
+    background-color: var(--ink);
+    background-image:
+      radial-gradient(circle at 462px 62px, #f7f7f2 0 12px, transparent 12.6px),
+      radial-gradient(circle at 404px 78px, #f7f7f2 0 6px, transparent 6.6px),
+      radial-gradient(circle at 356px 58px, #f7f7f2 0 3.5px, transparent 4.1px);
+    border-top: 5px solid #f7f7f2;
+  }
+
+  .window {
+    position: absolute;
+    left: 612px;
+    top: 112px;
+    width: 596px;
+    height: 448px;
+    padding: 26px 30px 0;
+    border-radius: 18px;
+    background: var(--card);
+    box-shadow:
+      0 0 0 1px rgba(71, 67, 42, 0.12),
+      0 34px 60px -24px rgba(41, 41, 41, 0.38),
+      0 8px 18px -8px rgba(41, 41, 41, 0.12);
+  }
+
+  .lights { display: flex; gap: 9px; }
+  .lights i { width: 13px; height: 13px; border-radius: 50%; }
+  .lights i:nth-child(1) { background: #ff6a60; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+
+  pre {
+    margin: 26px 0 0;
+    font: 400 15.5px/1.62 var(--mono);
+    color: var(--soft);
+    white-space: pre;
+    font-variant-ligatures: none;
+  }
+
+  .p { color: var(--olive); font-weight: 600; }
+  .c { color: var(--ink-strong); font-weight: 600; }
+  .d { color: var(--muted); }
+  .id { color: var(--olive); font-weight: 500; }
+  .t { color: var(--ink-strong); font-weight: 600; }
+  mark {
+    background: rgba(178, 194, 72, 0.5);
+    color: var(--ink-strong);
+    border-radius: 3px;
+    padding: 1px 0;
+  }
+  .cursor {
+    display: inline-block;
+    width: 9px;
+    height: 18px;
+    margin-left: 2px;
+    vertical-align: -3px;
+    background: var(--olive);
+  }
+
+  .status {
+    position: absolute;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 11px 20px 11px 16px;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 0 0 1px rgba(71, 67, 42, 0.1), 0 6px 14px -6px rgba(41, 41, 41, 0.25);
+    font: 500 15px/1 var(--sans);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .bars { display: flex; align-items: center; gap: 3px; height: 18px; }
+  .bars i { width: 3.5px; border-radius: 2px; background: var(--ink); }
+  .bars i:nth-child(1) { height: 10px; }
+  .bars i:nth-child(2) { height: 18px; }
+  .bars i:nth-child(3) { height: 12px; }
+</style>
+</head>
+<body>
+<div class="stage">
+
+  <div class="mark">
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+      <rect width="30" height="30" rx="8" fill="#292929"/>
+      <path d="M8.5 10.5l5 4.5-5 4.5" fill="none" stroke="#fcfcf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M15.5 20h6" stroke="#c3d341" stroke-width="2.2" stroke-linecap="round"/>
+    </svg>
+    granola-cli
+  </div>
+
+  <div class="copy">
+    <h1>Your Granola meetings, from the terminal</h1>
+    <p class="sub">List, read and search your notes, summaries and transcripts. Offline.</p>
+    <div class="pills">
+      <span class="pill solid">Offline search</span>
+      <span class="pill">One Go binary</span>
+      <span class="pill">Read-only</span>
+    </div>
+  </div>
+
+  <div class="fineprint">Unofficial. Not affiliated with Granola Labs, Inc.</div>
+
+  <div class="tile"></div>
+
+  <div class="window">
+    <div class="lights"><i></i><i></i><i></i></div>
+<pre><span class="p">$</span> <span class="c">granola search "pricing discount"</span>
+<span class="d">2 of 214 meetings match "pricing discount"</span>
+
+<span class="id">a1b2c3d4</span>  <span class="d">2026-11-28</span>  <span class="t">Acme renewal call</span>
+  <span class="d">[summary]</span> Agreed a 15% <mark>pricing discount</mark> for two years
+  <span class="d">[transcript 14:22:07]</span> What about a <mark>pricing discount</mark>?
+
+<span class="id">e5f6a7b8</span>  <span class="d">2026-11-20</span>  <span class="t">Q4 planning</span>
+  <span class="d">[notes]</span> Follow up on the <mark>pricing discount</mark> policy
+
+<span class="p">$</span> <span class="cursor"></span></pre>
+    <div class="status">
+      <span class="bars"><i></i><i></i><i></i></span>
+      Local copy, last sync 12m ago
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

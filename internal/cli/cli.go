@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -43,7 +44,7 @@ var catalog = []command{
 	{Name: "meetings", Usage: "granola meetings [flags]", Summary: "List meetings, newest first (from the local copy once synced)", Flags: []string{"--limit N (default 20)", "--date DATE (one day)", "--since DATE", "--until DATE", "--search TEXT (title)", "--attendee TEXT (name or email)", "--folder ID|NAME", "--workspace ID|NAME", "--dedupe (one note per calendar event, when several people recorded it)", "--live (read Granola, not the local copy)", "--cached (read the local copy only, no network)"}},
 	{Name: "meeting", Usage: "granola meeting <id> [flags]", Summary: "Show one meeting: people, your notes and the AI summary in a single call", Flags: []string{"--transcript (include the transcript)", "--cached (read the local copy, no network)"}},
 	{Name: "transcript", Usage: "granola transcript <id> [flags]", Summary: "Print the full transcript of one meeting", Flags: []string{"--timestamps", "--source me|them (one side of the call)", "--cached"}},
-	{Name: "search", Usage: "granola search <query> [flags]", Summary: "Search titles, notes, summaries and transcripts in the local copy (run granola sync first)", Flags: []string{"--limit N (default 10)", "--in notes|transcript", "--date DATE (one day)", "--since DATE", "--until DATE", "--hits N (passages per meeting, default 3)"}},
+	{Name: "search", Usage: "granola search <query> [flags]", Summary: "Search titles, notes, summaries and transcripts in the local copy: every word has to match, and \"quoted words\" as an exact phrase (run granola sync first)", Flags: []string{"--limit N (default 10)", "--in notes|transcript", "--date DATE (one day)", "--since DATE", "--until DATE", "--hits N (passages per meeting, default 3)"}},
 	{Name: "sync", Usage: "granola sync [flags]", Summary: "Download meetings and transcripts to the local copy that search reads", Flags: []string{"--since DATE", "--no-transcripts", "--full (refetch every transcript)"}},
 	{Name: "folders", Usage: "granola folders", Summary: "List folders"},
 	{Name: "workspaces", Usage: "granola workspaces", Summary: "List workspaces"},
@@ -406,10 +407,10 @@ func (a *app) auth(ctx context.Context, args []string) int {
 	switch pos[0] {
 	case "login":
 		creds, err := auth.Login(ctx, auth.LoginOptions{
-			Provider:   flags["provider"],
-			ReadChrome: flags["no-auto-callback"] == "",
-			In:         a.in,
-			Err:        a.err,
+			Provider:    flags["provider"],
+			ReadBrowser: flags["no-auto-callback"] == "",
+			In:          a.in,
+			Err:         a.err,
 		})
 		if err != nil {
 			return a.fail("LOGIN_FAILED", err.Error(), "", exitError)
@@ -996,8 +997,9 @@ func (a *app) search(args []string) int {
 	if err != nil {
 		return a.usageErr(err)
 	}
-	query := strings.TrimSpace(strings.Join(pos, " "))
-	if query == "" {
+	// Each argument is one term: a word, or a phrase when it was quoted.
+	terms := store.Terms(pos)
+	if len(terms) == 0 {
 		return a.usageErr(errors.New("usage: granola search <query> [flags]"))
 	}
 	if in := flags["in"]; in != "" && in != "notes" && in != "transcript" {
@@ -1033,8 +1035,22 @@ func (a *app) search(args []string) int {
 			meetings = append(meetings, m)
 		}
 	}
-	results := store.Search(meetings, query, store.SearchOptions{In: flags["in"], MaxHits: hits})
+	opts := store.SearchOptions{In: flags["in"], MaxHits: hits}
+	results := store.Search(meetings, terms, opts)
 	total := len(results)
+	// A phrase that is found nowhere may still have its words close
+	// together, which is what the same search finds without the quotes.
+	hint := ""
+	if total == 0 && slices.ContainsFunc(terms, store.IsPhrase) {
+		words := strings.Fields(strings.Join(terms, " "))
+		switch n := len(store.Search(meetings, words, opts)); n {
+		case 0:
+		case 1:
+			hint = "Without the quotes, 1 meeting has these words close together."
+		default:
+			hint = fmt.Sprintf("Without the quotes, %d meetings have these words close together.", n)
+		}
+	}
 	if len(results) > limit {
 		results = results[:limit]
 	}
@@ -1043,7 +1059,10 @@ func (a *app) search(args []string) int {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d of %d meetings match %q (last sync %s)\n", total, len(meetings), query, age(state.LastSync))
+	fmt.Fprintf(&b, "%d of %d meetings match %s (last sync %s)\n", total, len(meetings), describeTerms(terms), age(state.LastSync))
+	if hint != "" {
+		fmt.Fprintf(&b, "\n%s\n", hint)
+	}
 	for _, r := range results {
 		fmt.Fprintf(&b, "\n%s  %s  %s\n", shortID(r.ID), localTime(r.Date, "2006-01-02"), r.Title)
 		for _, h := range r.Hits {
@@ -1057,7 +1076,24 @@ func (a *app) search(args []string) int {
 	if total > len(results) {
 		fmt.Fprintf(&b, "\nShowing %d. Use --limit to see more.\n", len(results))
 	}
-	return a.result(st.Generation(), map[string]any{"query": query, "total": total, "searched": len(meetings), "last_sync": state.LastSync, "results": results}, b.String())
+	data := map[string]any{"query": strings.Join(terms, " "), "terms": terms, "total": total, "searched": len(meetings), "last_sync": state.LastSync, "results": results}
+	if hint != "" {
+		data["hint"] = hint
+	}
+	return a.result(st.Generation(), data, b.String())
+}
+
+// describeTerms shows how a search was read: words as typed and phrases in
+// quotes, with a plus between terms, which all have to match.
+func describeTerms(terms []string) string {
+	shown := make([]string, len(terms))
+	for i, term := range terms {
+		if store.IsPhrase(term) {
+			term = `"` + term + `"`
+		}
+		shown[i] = term
+	}
+	return strings.Join(shown, " + ")
 }
 
 func (a *app) folders(ctx context.Context, args []string) int {
