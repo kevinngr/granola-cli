@@ -250,7 +250,7 @@ make install        # builds and installs granola to ~/go/bin
 2. The browser lands on a page titled "Opening Granola". Leave it open.
 3. Copy that page's full address, paste it into the terminal and press Enter.
 
-On macOS with Chrome, the CLI reads the address from the open tab itself, so step 3 is not needed. macOS asks for Automation permission the first time. `--no-auto-callback` turns this off.
+On macOS, sign-in opens in your default browser. If that browser can list its tabs, as Chrome, Brave and Safari can, the CLI reads the address from the open tab itself and step 3 is not needed. macOS asks for Automation permission the first time. With any other browser you paste the address. `--no-auto-callback` turns the reading off.
 
 The CLI gets its own session. It does not read or change the desktop app's stored login.
 

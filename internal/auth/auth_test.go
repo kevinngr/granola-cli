@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -71,54 +73,108 @@ func TestReadGrant(t *testing.T) {
 	}
 }
 
-// stubChrome replaces the tab reader with one that returns each of rounds in
+// stubTabs replaces the tab reader with one that returns each of rounds in
 // turn, then an error.
-func stubChrome(t *testing.T, rounds ...[]string) *atomic.Int32 {
+func stubTabs(t *testing.T, rounds ...[]string) *atomic.Int32 {
 	t.Helper()
-	read, every := chromeTabs, chromeEvery
-	t.Cleanup(func() { chromeTabs, chromeEvery = read, every })
-	chromeEvery = time.Millisecond
+	read, every := browserTabs, tabsEvery
+	t.Cleanup(func() { browserTabs, tabsEvery = read, every })
+	tabsEvery = time.Millisecond
 	var calls atomic.Int32
-	chromeTabs = func(context.Context) ([]string, error) {
+	browserTabs = func(context.Context, string) ([]string, error) {
 		n := int(calls.Add(1))
 		if n > len(rounds) {
-			return nil, errors.New("Chrome's tabs cannot be read")
+			return nil, errors.New("the browser's tabs cannot be read")
 		}
 		return rounds[n-1], nil
 	}
 	return &calls
 }
 
-func TestWatchChromeFindsOnlyThisSignInsPage(t *testing.T) {
+// stubDefaultBrowser makes sign-in find this default browser, or none that
+// can list its tabs. It returns how often sign-in looked for one.
+func stubDefaultBrowser(t *testing.T, found browser, ok bool) *atomic.Int32 {
+	t.Helper()
+	lookup := defaultBrowser
+	t.Cleanup(func() { defaultBrowser = lookup })
+	var calls atomic.Int32
+	defaultBrowser = func(context.Context) (browser, bool) {
+		calls.Add(1)
+		return found, ok
+	}
+	return &calls
+}
+
+const testBrowser = "com.example.Browser"
+
+func TestWatchBrowserFindsOnlyThisSignInsPage(t *testing.T) {
 	const mine = "https://granola.ai/app-redirect?code=C1&signInClickId=abc-123"
-	calls := stubChrome(t,
+	calls := stubTabs(t,
 		[]string{""},
 		[]string{"https://example.com/", "https://granola.ai/app-redirect?code=C9&signInClickId=someone-else", "https://granola.ai/app-redirect?signInClickId=abc-123"},
 		[]string{"https://example.com/?next=" + mine, mine},
 	)
 	found := make(chan string, 1)
-	if !watchChrome(context.Background(), "abc-123", found) {
-		t.Fatal("watchChrome stopped without the page")
+	if !watchBrowser(context.Background(), testBrowser, "abc-123", found) {
+		t.Fatal("watchBrowser stopped without the page")
 	}
 	if got := <-found; got != mine {
-		t.Errorf("watchChrome sent %q", got)
+		t.Errorf("watchBrowser sent %q", got)
 	}
 	if n := calls.Load(); n != 3 {
-		t.Errorf("Chrome's tabs were read %d times, want 3", n)
+		t.Errorf("the browser's tabs were read %d times, want 3", n)
 	}
 }
 
-func TestWatchChromeStopsWhenTabsCannotBeReadOrSignInIsOver(t *testing.T) {
-	stubChrome(t, []string{"https://example.com/"})
+func TestWatchBrowserStopsWhenTabsCannotBeReadOrSignInIsOver(t *testing.T) {
+	stubTabs(t, []string{"https://example.com/"})
 	found := make(chan string, 1)
-	if watchChrome(context.Background(), "abc-123", found) {
-		t.Error("watchChrome reported a page after the tabs could not be read")
+	if watchBrowser(context.Background(), testBrowser, "abc-123", found) {
+		t.Error("watchBrowser reported a page after the tabs could not be read")
 	}
-	stubChrome(t, nil, nil, nil, nil, nil)
+	stubTabs(t, nil, nil, nil, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if watchChrome(ctx, "abc-123", found) || len(found) != 0 {
-		t.Error("watchChrome carried on after the sign-in was over")
+	if watchBrowser(ctx, testBrowser, "abc-123", found) || len(found) != 0 {
+		t.Error("watchBrowser carried on after the sign-in was over")
+	}
+}
+
+func TestParseDefaultBrowser(t *testing.T) {
+	cases := []struct {
+		out  string
+		want browser
+		ok   bool
+	}{
+		{"com.brave.Browser\nBrave Browser.app\n", browser{Name: "Brave Browser", ID: "com.brave.Browser"}, true},
+		{"com.apple.Safari\nSafari.app", browser{Name: "Safari", ID: "com.apple.Safari"}, true},
+		{"com.example.app\n", browser{Name: "your browser", ID: "com.example.app"}, true},
+		{"com.example.app\nRed\x1b[31m Name.app", browser{Name: "Red[31m Name", ID: "com.example.app"}, true},
+		{"", browser{}, false},
+		{"\nBrave Browser.app", browser{}, false},
+		{"com.example app\nSpaced.app", browser{}, false},
+		// A bundle ID goes into a script, so nothing that could end the
+		// string it sits in is let through.
+		{"com.example\" & (do shell script \"id\") & \"\nQuoted.app", browser{}, false},
+	}
+	for _, c := range cases {
+		got, ok := parseDefaultBrowser(c.out)
+		if got != c.want || ok != c.ok {
+			t.Errorf("parseDefaultBrowser(%q) = %+v, %v; want %+v, %v", c.out, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// The real tab reader turns down anything but a bundle ID before it runs a
+// script, on every platform.
+func TestBrowserTabsRefusesAnythingButABundleID(t *testing.T) {
+	for _, id := range []string{"", "Brave Browser", `x" & (do shell script "id") & "`} {
+		if _, err := browserTabs(context.Background(), id); err == nil {
+			t.Errorf("browserTabs(%q) ran", id)
+		}
+	}
+	if got := tabsScript(testBrowser); strings.Count(got, `application id "`+testBrowser+`"`) != 2 {
+		t.Errorf("tabsScript does not name the browser by its ID:\n%s", got)
 	}
 }
 
@@ -229,6 +285,108 @@ func TestLoginEndsWhenPastedInputCloses(t *testing.T) {
 	_, err := Login(ctx, LoginOptions{In: strings.NewReader(""), Err: io.Discard})
 	if err == nil || !strings.Contains(err.Error(), "without an address") {
 		t.Fatalf("Login with closed input: %v", err)
+	}
+}
+
+// Sign-in opens in the default browser and takes the address from that
+// browser's tabs, with nothing pasted.
+func TestLoginReadsTheAddressFromTheDefaultBrowser(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/workos-auth-complete" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"access_token":"A","refresh_token":"R"}`)
+	}))
+	defer server.Close()
+	t.Setenv("GRANOLA_API_URL", server.URL)
+	stubDefaultBrowser(t, browser{Name: "Test Browser", ID: testBrowser}, true)
+
+	var opened, asked atomic.Value
+	launch := launchBrowser
+	launchBrowser = func(address string) error {
+		opened.Store(address)
+		return nil
+	}
+	t.Cleanup(func() { launchBrowser = launch })
+
+	// The browser ends on Granola's page for the attempt that was opened.
+	read, every := browserTabs, tabsEvery
+	t.Cleanup(func() { browserTabs, tabsEvery = read, every })
+	tabsEvery = time.Millisecond
+	browserTabs = func(_ context.Context, id string) ([]string, error) {
+		asked.Store(id)
+		address, _ := opened.Load().(string)
+		u, err := url.Parse(address)
+		if err != nil {
+			return nil, err
+		}
+		return []string{"https://example.com/", "https://www.granola.ai/app-redirect?code=C1&signInClickId=" + u.Query().Get("sign_in_click_id")}, nil
+	}
+
+	// Nothing is pasted: the input stays open and silent.
+	in, hold := io.Pipe()
+	defer hold.Close()
+	var said bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	creds, err := Login(ctx, LoginOptions{ReadBrowser: true, In: in, Err: &said})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if creds.AccessToken != "A" || creds.RefreshToken != "R" {
+		t.Errorf("Login returned %+v", creds)
+	}
+	if address, _ := opened.Load().(string); !strings.HasPrefix(address, server.URL+"/v1/auth?") {
+		t.Errorf("the default browser was sent to %q", address)
+	}
+	if id, _ := asked.Load().(string); id != testBrowser {
+		t.Errorf("tabs were read from %q, want the default browser %q", id, testBrowser)
+	}
+	if !strings.Contains(said.String(), "picks up that page's address from Test Browser") {
+		t.Errorf("sign-in did not name the browser it reads:\n%s", said.String())
+	}
+}
+
+// Without a browser to read, sign-in asks for the address and reads no tabs.
+func TestLoginAsksForTheAddressWithoutABrowserToRead(t *testing.T) {
+	launch := launchBrowser
+	launchBrowser = func(string) error { return nil }
+	t.Cleanup(func() { launchBrowser = launch })
+	read := browserTabs
+	t.Cleanup(func() { browserTabs = read })
+	var tabReads atomic.Int32
+	browserTabs = func(context.Context, string) ([]string, error) {
+		tabReads.Add(1)
+		return nil, errors.New("no tabs should be read")
+	}
+	cases := []struct {
+		name        string
+		readBrowser bool
+		found       bool
+		wantLookups int32
+	}{
+		{"the default browser cannot list its tabs", true, false, 1},
+		{"reading the browser is turned off", false, true, 0},
+	}
+	for _, c := range cases {
+		lookups := stubDefaultBrowser(t, browser{Name: "Test Browser", ID: testBrowser}, c.found)
+		var said bytes.Buffer
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err := Login(ctx, LoginOptions{ReadBrowser: c.readBrowser, In: strings.NewReader(""), Err: &said})
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "without an address") {
+			t.Errorf("%s: Login: %v", c.name, err)
+		}
+		if n := lookups.Load(); n != c.wantLookups {
+			t.Errorf("%s: looked for the default browser %d times, want %d", c.name, n, c.wantLookups)
+		}
+		if n := tabReads.Load(); n != 0 {
+			t.Errorf("%s: read the browser's tabs %d times", c.name, n)
+		}
+		if out := said.String(); !strings.Contains(out, "paste it here") || strings.Contains(out, "picks up") {
+			t.Errorf("%s: sign-in said:\n%s", c.name, out)
+		}
 	}
 }
 

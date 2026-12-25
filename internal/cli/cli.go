@@ -406,10 +406,10 @@ func (a *app) auth(ctx context.Context, args []string) int {
 	switch pos[0] {
 	case "login":
 		creds, err := auth.Login(ctx, auth.LoginOptions{
-			Provider:   flags["provider"],
-			ReadChrome: flags["no-auto-callback"] == "",
-			In:         a.in,
-			Err:        a.err,
+			Provider:    flags["provider"],
+			ReadBrowser: flags["no-auto-callback"] == "",
+			In:          a.in,
+			Err:         a.err,
 		})
 		if err != nil {
 			return a.fail("LOGIN_FAILED", err.Error(), "", exitError)

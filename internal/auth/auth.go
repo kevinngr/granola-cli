@@ -24,6 +24,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kevinngr/granola-cli/internal/config"
 	"github.com/kevinngr/granola-cli/internal/debug"
@@ -104,12 +105,12 @@ func SetClientHeaders(h http.Header) {
 
 type LoginOptions struct {
 	Provider string // google (default) or microsoft
-	// ReadChrome lets the CLI find the page sign-in ended on among Chrome's
-	// tabs, on macOS. Without it, and on other platforms, the address is
-	// pasted.
-	ReadChrome bool
-	In         io.Reader
-	Err        io.Writer
+	// ReadBrowser lets the CLI find the page sign-in ended on among the
+	// default browser's tabs, on macOS. Without it, on other platforms, and
+	// with a browser that cannot list its tabs, the address is pasted.
+	ReadBrowser bool
+	In          io.Reader
+	Err         io.Writer
 }
 
 // A grant is what Granola hands the browser when sign-in succeeds: a one-time
@@ -228,38 +229,37 @@ func Login(ctx context.Context, o LoginOptions) (config.Credentials, error) {
 
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	auto := o.ReadChrome && runtime.GOOS == "darwin"
-	if auto {
-		if err := exec.CommandContext(ctx, "open", "-a", "Google Chrome", authURL).Run(); err != nil {
-			if ctx.Err() != nil {
-				return config.Credentials{}, ctx.Err()
-			}
-			auto = false
-			_ = launchBrowser(authURL)
-		}
-	} else if err := launchBrowser(authURL); err != nil {
+	// Sign-in opens in the default browser, whichever that is. Where that
+	// browser can list its tabs the address is read from it, and otherwise
+	// it is pasted.
+	var reads browser
+	auto := false
+	if o.ReadBrowser {
+		reads, auto = defaultBrowser(ctx)
+	}
+	if err := launchBrowser(authURL); err != nil {
 		fmt.Fprintln(o.Err, "Could not open a browser. Open this address yourself:")
 	}
 	fmt.Fprintf(o.Err, "Sign-in address:\n  %s\n\n", authURL)
 	if auto {
-		fmt.Fprintln(o.Err, "Sign in using the Chrome window that opened. The last page is titled \"Opening Granola\": keep it open.")
-		fmt.Fprintln(o.Err, "granola picks up that page's address from Chrome. The first time, macOS asks whether to allow that.")
+		fmt.Fprintf(o.Err, "Sign in using %s. The last page is titled \"Opening Granola\": keep it open.\n", reads.Name)
+		fmt.Fprintf(o.Err, "granola picks up that page's address from %s. The first time, macOS asks whether to allow that.\n", reads.Name)
 		fmt.Fprintln(o.Err, "Should it not, copy the page's address, paste it here and press Enter:")
 	} else {
 		fmt.Fprintln(o.Err, "Sign in using the browser. The last page is titled \"Opening Granola\".")
 		fmt.Fprintln(o.Err, "Copy that page's address, paste it here and press Enter:")
 	}
 
-	// The address can come from Chrome or from pasted input. Each source
-	// reports when it ends without one, so sign-in stops as soon as none is
-	// left instead of waiting out the timeout.
+	// The address can come from the browser or from pasted input. Each
+	// source reports when it ends without one, so sign-in stops as soon as
+	// none is left instead of waiting out the timeout.
 	results := make(chan string, 2)
 	ended := make(chan struct{}, 2)
 	sources := 1
 	if auto {
 		sources++
 		go func() {
-			if !watchChrome(ctx, attempt, results) {
+			if !watchBrowser(ctx, reads.ID, attempt, results) {
 				ended <- struct{}{}
 			}
 		}()
@@ -582,39 +582,133 @@ func openBrowser(target string) error {
 	return nil
 }
 
-// chromeTabsScript prints the address of every open Chrome tab, one per
+// A browser is an application that opens web addresses and can be asked for
+// the addresses of its open tabs.
+type browser struct {
+	Name string // as the user knows it, such as "Brave Browser"
+	ID   string // its bundle ID, such as "com.brave.Browser"
+}
+
+// defaultBrowserScript prints the bundle ID and the file name of the
+// application macOS opens web addresses with. It asks macOS, not the
+// application, so it starts nothing and needs no permission.
+const defaultBrowserScript = `ObjC.import("AppKit");
+var app = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("https://www.granola.ai/"));
+app.isNil() ? "" : $.NSBundle.bundleWithURL(app).bundleIdentifier.js + "\n" + app.lastPathComponent.js;`
+
+// canListTabsScript only defines a handler. Running it compiles the request
+// for tabs against the application's own vocabulary and sends the
+// application nothing, so it fails for an application with no tabs to ask
+// for, without starting it or asking the user for anything.
+func canListTabsScript(id string) string {
+	return fmt.Sprintf(`on tabAddresses()
+	tell application id %q to return URL of every tab of every window
+end tabAddresses`, id)
+}
+
+// tabsScript prints the address of every open tab of an application, one per
 // line. It only asks: which tab matters is decided in Go, by the check a
-// pasted address goes through. Chrome is not started if it is not running.
-const chromeTabsScript = `if application "Google Chrome" is running then
-	tell application "Google Chrome" to set addresses to URL of every tab of every window
+// pasted address goes through. The application is not started if it is not
+// running.
+func tabsScript(id string) string {
+	return fmt.Sprintf(`if application id %q is running then
+	tell application id %q to set addresses to URL of every tab of every window
 	set AppleScript's text item delimiters to linefeed
 	return addresses as text
-end if`
+end if`, id, id)
+}
 
-// chromeTabs returns the address of every open Chrome tab. It is a variable
-// so tests do not run AppleScript. It waits as long as the sign-in does: the
-// first call blocks while macOS asks the user whether to allow it.
-var chromeTabs = func(ctx context.Context) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", chromeTabsScript).Output()
+// validBundleID reports whether id can go into a script as it is: letters,
+// digits, dots and hyphens, which is all a bundle ID may hold.
+func validBundleID(id string) bool {
+	if id == "" || len(id) > 155 {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// parseDefaultBrowser reads what defaultBrowserScript printed.
+func parseDefaultBrowser(out string) (browser, bool) {
+	id, file, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	id = strings.TrimSpace(id)
+	if !validBundleID(id) {
+		return browser{}, false
+	}
+	// The name is only shown to the user, so it keeps what can be printed.
+	name := strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, strings.TrimSuffix(strings.TrimSpace(file), ".app"))
+	if name == "" {
+		name = "your browser"
+	}
+	return browser{Name: name, ID: id}, true
+}
+
+// browserCheck bounds finding the default browser, which runs before the
+// sign-in page opens.
+const browserCheck = 5 * time.Second
+
+// defaultBrowser returns the application macOS opens web addresses with,
+// when it can list its tabs. It reports false on other platforms, and for a
+// browser that cannot. It is a variable so tests do not run scripts.
+var defaultBrowser = func(ctx context.Context) (browser, bool) {
+	if runtime.GOOS != "darwin" {
+		return browser{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, browserCheck)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", defaultBrowserScript).Output()
+	if err != nil {
+		return browser{}, false
+	}
+	found, ok := parseDefaultBrowser(string(out))
+	if !ok {
+		return browser{}, false
+	}
+	if exec.CommandContext(ctx, "/usr/bin/osascript", "-e", canListTabsScript(found.ID)).Run() != nil {
+		return browser{}, false
+	}
+	return found, true
+}
+
+// browserTabs returns the address of every open tab of the browser with this
+// bundle ID. It is a variable so tests do not run AppleScript. It waits as
+// long as the sign-in does: the first call blocks while macOS asks the user
+// whether to allow it.
+var browserTabs = func(ctx context.Context, id string) ([]string, error) {
+	if !validBundleID(id) {
+		return nil, fmt.Errorf("%q is not a bundle ID", id)
+	}
+	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", tabsScript(id)).Output()
 	if err != nil {
 		return nil, err
 	}
 	return strings.Split(strings.TrimSpace(string(out)), "\n"), nil
 }
 
-// chromeEvery is how often Chrome's tabs are read.
-var chromeEvery = time.Second
+// tabsEvery is how often the browser's tabs are read.
+var tabsEvery = time.Second
 
-// watchChrome reads Chrome's tabs until one of them is the page this sign-in
-// ended on, and sends that page's address. It reports false when it stops
-// without one: Chrome's tabs cannot be read (the user declined, or
+// watchBrowser reads the browser's tabs until one of them is the page this
+// sign-in ended on, and sends that page's address. It reports false when it
+// stops without one: the tabs cannot be read (the user declined, or
 // AppleScript failed), or the sign-in is over. Pasting the address still
 // works then.
-func watchChrome(ctx context.Context, attempt string, found chan<- string) bool {
-	tick := time.NewTicker(chromeEvery)
+func watchBrowser(ctx context.Context, id, attempt string, found chan<- string) bool {
+	tick := time.NewTicker(tabsEvery)
 	defer tick.Stop()
 	for {
-		tabs, err := chromeTabs(ctx)
+		tabs, err := browserTabs(ctx, id)
 		if err != nil {
 			return false
 		}
