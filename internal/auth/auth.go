@@ -236,6 +236,9 @@ func Login(ctx context.Context, o LoginOptions) (config.Credentials, error) {
 	auto := false
 	if o.ReadBrowser {
 		reads, auto = defaultBrowser(ctx)
+		if ctx.Err() != nil {
+			return config.Credentials{}, ctx.Err()
+		}
 	}
 	if err := launchBrowser(authURL); err != nil {
 		fmt.Fprintln(o.Err, "Could not open a browser. Open this address yourself:")

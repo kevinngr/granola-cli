@@ -390,6 +390,33 @@ func TestLoginAsksForTheAddressWithoutABrowserToRead(t *testing.T) {
 	}
 }
 
+// Cancelling while the default browser is looked up ends sign-in before a
+// page opens.
+func TestLoginCancelledDuringTheBrowserLookupOpensNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lookup := defaultBrowser
+	t.Cleanup(func() { defaultBrowser = lookup })
+	defaultBrowser = func(context.Context) (browser, bool) {
+		cancel()
+		return browser{}, false
+	}
+	launched := false
+	launch := launchBrowser
+	t.Cleanup(func() { launchBrowser = launch })
+	launchBrowser = func(string) error {
+		launched = true
+		return nil
+	}
+	_, err := Login(ctx, LoginOptions{ReadBrowser: true, In: strings.NewReader(""), Err: io.Discard})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Login: %v, want %v", err, context.Canceled)
+	}
+	if launched {
+		t.Error("the browser was opened after sign-in was cancelled")
+	}
+}
+
 func TestTokenRequestsNeverFollowARedirectToAnotherOrigin(t *testing.T) {
 	var received atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
