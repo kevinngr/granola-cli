@@ -49,7 +49,7 @@ var catalog = []command{
 	{Name: "folders", Usage: "granola folders", Summary: "List folders"},
 	{Name: "workspaces", Usage: "granola workspaces", Summary: "List workspaces"},
 	{Name: "commands", Usage: "granola commands", Summary: "Print this command catalog as JSON"},
-	{Name: "licenses", Usage: "granola licenses", Summary: "Print the CLI's license and the notices of the work it includes"},
+	{Name: "licenses", Usage: "granola licenses", Summary: "Print the CLI's license"},
 	{Name: "version", Usage: "granola version", Summary: "Print the CLI version"},
 }
 
@@ -101,8 +101,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "commands":
 		return a.ok(map[string]any{"commands": catalog}, "")
 	case "licenses":
-		return a.ok(map[string]string{"license": granolacli.License, "third_party_notices": granolacli.ThirdPartyNotices},
-			granolacli.License+"\n"+granolacli.ThirdPartyNotices)
+		return a.ok(map[string]string{"license": granolacli.License}, granolacli.License)
 	case "auth":
 		return a.auth(ctx, rest)
 	case "meetings":

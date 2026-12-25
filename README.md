@@ -64,7 +64,7 @@ granola sync && granola meetings --date today
 | `granola folders` | List folders |
 | `granola workspaces` | List workspaces |
 | `granola commands` | Print the command catalog as JSON |
-| `granola licenses` | Print the license and third-party notices |
+| `granola licenses` | Print the CLI's license |
 
 Run `granola help` for the same list with every flag.
 
@@ -360,4 +360,4 @@ make dist && GRANOLA_DIST_DIR=dist sh scripts/install.sh
 
 ## License
 
-[MIT](LICENSE). Third-party license texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE).

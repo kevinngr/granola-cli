@@ -18,10 +18,10 @@ test:
 	go test ./...
 
 fmt:
-	gofmt -w cmd internal notices.go
+	gofmt -w cmd internal license.go
 
 check:
-	@test -z "$$(gofmt -l cmd internal notices.go)" || { echo "gofmt needed:"; gofmt -l cmd internal notices.go; exit 1; }
+	@test -z "$$(gofmt -l cmd internal license.go)" || { echo "gofmt needed:"; gofmt -l cmd internal license.go; exit 1; }
 	go vet ./...
 	go test ./...
 
