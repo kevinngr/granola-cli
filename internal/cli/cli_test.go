@@ -1777,18 +1777,18 @@ func TestMCPIDsAreRefusedWithAnExplanation(t *testing.T) {
 	}
 }
 
-func TestLicensesPrintsTheNoticesTheBinaryMustCarry(t *testing.T) {
-	// A release is a bare executable, so the notices travel inside it. No
-	// session is needed to read them.
+func TestLicensesPrintsTheLicenseTheBinaryCarries(t *testing.T) {
+	// A release is a bare executable, so the license travels inside it. No
+	// session is needed to read it.
 	t.Setenv("GRANOLA_HOME", filepath.Join(t.TempDir(), "granola"))
 	out := mustRun(t, "licenses")
-	for _, want := range []string{"MIT License", "Permission is hereby granted", "golang.org/x/sys", "Copyright 2009 The Go Authors", "Redistribution and use in source and binary forms"} {
+	for _, want := range []string{"MIT License", "Permission is hereby granted"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("licenses output is missing %q", want)
 		}
 	}
 	var data map[string]string
-	if err := json.Unmarshal([]byte(mustRun(t, "--agent", "licenses")), &data); err != nil || data["license"] == "" || data["third_party_notices"] == "" {
+	if err := json.Unmarshal([]byte(mustRun(t, "--agent", "licenses")), &data); err != nil || data["license"] == "" {
 		t.Fatalf("licenses as JSON: %v, %v", data, err)
 	}
 }
