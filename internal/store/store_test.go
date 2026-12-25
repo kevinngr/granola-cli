@@ -48,7 +48,7 @@ func TestSearchTranscriptWindows(t *testing.T) {
 	}
 	for _, c := range cases {
 		m := api.Meeting{ID: "m1", Title: "Call", Transcript: transcript(c.lines...)}
-		results := Search([]api.Meeting{m}, "Pricing DISCOUNT", SearchOptions{MaxHits: 10})
+		results := Search([]api.Meeting{m}, []string{"Pricing", "DISCOUNT"}, SearchOptions{MaxHits: 10})
 		got := 0
 		if len(results) == 1 {
 			got = len(results[0].Hits)
@@ -71,7 +71,7 @@ func TestSearchScopesAndRanking(t *testing.T) {
 	}
 	ids := func(in string) []string {
 		var out []string
-		for _, r := range Search(meetings, "pricing discount", SearchOptions{In: in}) {
+		for _, r := range Search(meetings, []string{"pricing", "discount"}, SearchOptions{In: in}) {
 			out = append(out, r.ID)
 		}
 		return out
@@ -86,8 +86,100 @@ func TestSearchScopesAndRanking(t *testing.T) {
 	if got := ids("transcript"); !slices.Equal(got, []string{"spoken"}) {
 		t.Errorf("--in transcript: %v", got)
 	}
-	if got := Search(meetings, "   ", SearchOptions{}); got != nil {
+	if got := Search(meetings, []string{"   ", ""}, SearchOptions{}); got != nil {
 		t.Errorf("empty query returned %v", got)
+	}
+}
+
+func TestTerms(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"words", []string{"pricing", "discount"}, []string{"pricing", "discount"}},
+		{"a quoted argument is one phrase", []string{"pricing discount"}, []string{"pricing discount"}},
+		{"a phrase and a word", []string{"next steps", "budget"}, []string{"next steps", "budget"}},
+		{"white space is evened out, case is kept", []string{"  Next \t steps\n", " Budget "}, []string{"Next steps", "Budget"}},
+		{"a term given twice is kept once", []string{"Pricing", "pricing", "pricing  discount", "Pricing Discount"}, []string{"Pricing", "pricing discount"}},
+		{"nothing to look for", []string{"", "   "}, nil},
+	}
+	for _, c := range cases {
+		if got := Terms(c.args); !slices.Equal(got, c.want) {
+			t.Errorf("%s: Terms(%q) = %q, want %q", c.name, c.args, got, c.want)
+		}
+	}
+	if IsPhrase("pricing") || !IsPhrase("pricing discount") {
+		t.Error("IsPhrase does not tell a word from a phrase")
+	}
+}
+
+// A phrase matches only where its words follow each other. In a transcript
+// that includes from the end of one utterance into the next: speech is cut
+// wherever the speaker paused.
+func TestSearchPhraseInTranscript(t *testing.T) {
+	phrase := []string{"Pricing DISCOUNT"}
+	cases := []struct {
+		name  string
+		terms []string
+		lines []string
+		hits  int
+		text  string
+	}{
+		{"in one utterance", phrase, []string{"Hi.", "A pricing discount.", "Ok."}, 1, "A pricing discount."},
+		{"split between two utterances", phrase, []string{"Hello.", "what about the pricing", "discount for two years", "Bye."}, 1, "what about the pricing discount for two years"},
+		{"split over three utterances", []string{"pricing discount policy"}, []string{"the pricing", "discount", "policy is new"}, 1, "the pricing discount policy is new"},
+		{"starting in the last utterance of a window", phrase, []string{"x", "y", "the pricing", "discount"}, 1, "the pricing discount"},
+		{"with an empty utterance in between", phrase, []string{"the pricing", "", "discount"}, 1, "the pricing discount"},
+		{"twice", phrase, []string{"pricing discount", "x", "y", "z", "a pricing", "discount"}, 2, "pricing discount"},
+		{"the words apart, which the words alone match", phrase, []string{"What about pricing?", "I agree.", "Then a discount."}, 0, ""},
+		{"the words in the other order", phrase, []string{"discount", "pricing"}, 0, ""},
+		{"another utterance in between", phrase, []string{"the pricing", "right", "discount"}, 0, ""},
+		{"only the first word, at the end", phrase, []string{"the pricing", "is fine"}, 0, ""},
+		{"longer than a window", []string{"a b c d"}, []string{"a", "b", "c", "d"}, 0, ""},
+		{"a phrase and a word close together", []string{"pricing discount", "renewal"}, []string{"Renewal call.", "the pricing", "discount"}, 1, "Renewal call. the pricing discount"},
+		{"a phrase that ends past the window of the word", []string{"pricing discount", "renewal"}, []string{"Renewal call.", "x", "the pricing", "discount"}, 0, ""},
+	}
+	for _, c := range cases {
+		m := api.Meeting{ID: "m1", Title: "Call", Transcript: transcript(c.lines...)}
+		results := Search([]api.Meeting{m}, c.terms, SearchOptions{MaxHits: 10})
+		got := 0
+		if len(results) == 1 {
+			got = len(results[0].Hits)
+		}
+		if got != c.hits {
+			t.Errorf("%s: %d hits, want %d", c.name, got, c.hits)
+			continue
+		}
+		if c.hits > 0 && results[0].Hits[0].Text != c.text {
+			t.Errorf("%s: passage %q, want %q", c.name, results[0].Hits[0].Text, c.text)
+		}
+	}
+}
+
+func TestSearchPhraseInNotes(t *testing.T) {
+	meetings := []api.Meeting{
+		{ID: "title", Title: "Pricing Discount review"},
+		{ID: "spaced", Title: "Weekly", Notes: "- agreed a pricing \t  discount"},
+		{ID: "summary", Title: "Weekly", Summary: "## Decisions\n- the pricing discount is approved"},
+		{ID: "reversed", Title: "Weekly", Summary: "- a discount on pricing"},
+		{ID: "two lines", Title: "Weekly", Notes: "pricing\ndiscount"},
+		{ID: "punctuated", Title: "Weekly", Notes: "pricing, discount"},
+	}
+	ids := func(terms ...string) []string {
+		var out []string
+		for _, r := range Search(meetings, terms, SearchOptions{}) {
+			out = append(out, r.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := ids("pricing discount"); !slices.Equal(got, []string{"spaced", "summary", "title"}) {
+		t.Errorf("the phrase matched %v", got)
+	}
+	// The words alone also match where they are apart on one line.
+	if got := ids("pricing", "discount"); !slices.Equal(got, []string{"punctuated", "reversed", "spaced", "summary", "title"}) {
+		t.Errorf("the words matched %v", got)
 	}
 }
 

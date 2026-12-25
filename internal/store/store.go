@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -437,12 +438,41 @@ type SearchOptions struct {
 	MaxHits int
 }
 
-// Search finds meetings where every query term appears close together: in
-// the title, in one line of the notes or summary, or within three
-// consecutive transcript utterances. Matching is case-insensitive and
-// literal.
-func Search(meetings []api.Meeting, query string, opts SearchOptions) []Result {
-	terms := strings.Fields(strings.ToLower(query))
+// Terms turns the arguments of a search into its terms. Each argument is one
+// term: a word, or a phrase when it holds several words, which is how a
+// quoted argument arrives. Runs of white space become one space and a term
+// given twice is kept once. Terms keep the case they were typed in.
+func Terms(args []string) []string {
+	var terms []string
+	seen := map[string]bool{}
+	for _, arg := range args {
+		term := strings.Join(strings.Fields(arg), " ")
+		key := strings.ToLower(term)
+		if term == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		terms = append(terms, term)
+	}
+	return terms
+}
+
+// IsPhrase reports whether a term is several words that have to follow each
+// other.
+func IsPhrase(term string) bool {
+	return strings.Contains(term, " ")
+}
+
+// Search finds meetings where every term appears close together: in the
+// title, in one line of the notes or summary, or within three consecutive
+// transcript utterances. A term is a word or a phrase, as Terms returns
+// them. A phrase matches only where its words follow each other. Matching
+// is case-insensitive and literal.
+func Search(meetings []api.Meeting, terms []string, opts SearchOptions) []Result {
+	terms = Terms(terms)
+	for i, term := range terms {
+		terms[i] = strings.ToLower(term)
+	}
 	if len(terms) == 0 {
 		return nil
 	}
@@ -487,8 +517,10 @@ func Search(meetings []api.Meeting, query string, opts SearchOptions) []Result {
 	return results
 }
 
+// searchMeeting takes terms in lower case, phrases with single spaces.
 func searchMeeting(m api.Meeting, terms []string, opts SearchOptions) Result {
 	r := Result{ID: m.ID, Title: m.Title, Date: m.Date, at: m.Time()}
+	phrases := slices.ContainsFunc(terms, IsPhrase)
 	add := func(field, text, at string, weight int) {
 		r.Score += weight
 		r.strongest = max(r.strongest, weight)
@@ -497,40 +529,45 @@ func searchMeeting(m api.Meeting, terms []string, opts SearchOptions) Result {
 		}
 	}
 	if opts.In != "transcript" {
-		if containsAll(m.Title, terms) {
+		if containsAll(m.Title, terms, phrases) {
 			add("title", m.Title, "", 5)
 		}
 		for _, field := range []struct{ name, body string }{{"notes", m.Notes}, {"summary", m.Summary}} {
 			for _, line := range strings.Split(field.body, "\n") {
-				if containsAll(line, terms) {
+				if containsAll(line, terms, phrases) {
 					add(field.name, strings.TrimSpace(line), "", 3)
 				}
 			}
 		}
 	}
 	if opts.In != "notes" {
-		// Each utterance is scanned once per term; the windows then only
-		// combine those answers.
-		has := make([][]bool, len(m.Transcript))
-		flat := make([]bool, len(m.Transcript)*len(terms))
+		// ends[i][t] is the utterance in which term t, starting in
+		// utterance i, ends, or -1 when it does not start there. Each
+		// utterance is scanned once per term; the windows then only combine
+		// those answers.
+		folded := make([]string, len(m.Transcript))
 		for i, u := range m.Transcript {
-			has[i] = flat[i*len(terms) : (i+1)*len(terms)]
-			lower := strings.ToLower(u.Text)
+			folded[i] = fold(u.Text, phrases)
+		}
+		ends := make([][]int, len(folded))
+		flat := make([]int, len(folded)*len(terms))
+		for i := range folded {
+			ends[i] = flat[i*len(terms) : (i+1)*len(terms)]
 			for t, term := range terms {
-				has[i][t] = strings.Contains(lower, term)
+				ends[i][t] = termEnd(folded, i, term)
 			}
 		}
-		for i := 0; i < len(has); i++ {
-			to := min(i+transcriptWindow, len(has))
-			if first, last, ok := windowMatch(has[i:to]); ok {
+		for i := 0; i < len(ends); i++ {
+			to := min(i+transcriptWindow, len(ends))
+			if first, last, ok := windowMatch(ends[i:to], i); ok {
 				parts := make([]string, 0, transcriptWindow)
-				for _, u := range m.Transcript[i+first : i+last+1] {
+				for _, u := range m.Transcript[first : last+1] {
 					parts = append(parts, u.Text)
 				}
-				add("transcript", strings.Join(parts, " "), m.Transcript[i+first].Start, 1)
-				i += last
+				add("transcript", strings.Join(parts, " "), m.Transcript[first].Start, 1)
+				i = last
 			}
-			if to == len(has) {
+			if to == len(ends) {
 				break
 			}
 		}
@@ -540,27 +577,67 @@ func searchMeeting(m api.Meeting, terms []string, opts SearchOptions) Result {
 
 const transcriptWindow = 3
 
-// windowMatch takes, for each utterance in a window, which terms it contains.
-// It reports whether every term occurs somewhere in the window, and the
-// first and last utterance that contain a term, so the passage shown is no
-// wider than the match.
-func windowMatch(window [][]bool) (first, last int, ok bool) {
+// termEnd returns the utterance in which term, starting in utterance i,
+// ends, or -1 when it does not start there. A word ends where it starts. A
+// phrase may run on into the next utterances of the window: speech is cut
+// into utterances wherever the speaker paused, so a phrase is often split
+// between two.
+func termEnd(folded []string, i int, term string) int {
+	if strings.Contains(folded[i], term) {
+		return i
+	}
+	if !runsOn(folded[i], term) {
+		return -1
+	}
+	joined := folded[i]
+	for j := i + 1; j < min(i+transcriptWindow, len(folded)); j++ {
+		if folded[j] == "" {
+			continue
+		}
+		joined += " " + folded[j]
+		// The first occurrence is the one that matters: any that starts in
+		// utterance i comes before those that start later.
+		if at := strings.Index(joined, term); at >= 0 && at < len(folded[i]) {
+			return j
+		}
+	}
+	return -1
+}
+
+// runsOn reports whether text ends with the first words of a phrase, so
+// that the phrase may continue in what follows. It is false for a word.
+func runsOn(text, phrase string) bool {
+	for at, r := range phrase {
+		if r == ' ' && strings.HasSuffix(text, phrase[:at]) {
+			return true
+		}
+	}
+	return false
+}
+
+// windowMatch takes a window of utterances, the first of which is utterance
+// from, and for each of them where every term that starts there ends. It
+// reports whether every term occurs within the window, and the first and
+// last utterance the terms occupy, so the passage shown is no wider than
+// the match.
+func windowMatch(window [][]int, from int) (first, last int, ok bool) {
 	first, last = -1, -1
 	if len(window) == 0 {
 		return 0, 0, false
 	}
+	to := from + len(window)
 	for term := range window[0] {
 		found := false
-		for i, has := range window {
-			if has[term] {
-				found = true
-				if first == -1 || i < first {
-					first = i
-				}
-				if i > last {
-					last = i
-				}
+		for i, ends := range window {
+			end := ends[term]
+			if end < 0 || end >= to {
+				continue
 			}
+			found = true
+			if first == -1 || from+i < first {
+				first = from + i
+			}
+			last = max(last, end)
 		}
 		if !found {
 			return 0, 0, false
@@ -569,10 +646,20 @@ func windowMatch(window [][]bool) (first, last int, ok bool) {
 	return first, last, true
 }
 
-func containsAll(text string, terms []string) bool {
-	lower := strings.ToLower(text)
+// fold returns text in lower case, the form terms are in. For a search with
+// a phrase in it, every run of white space also becomes one space.
+func fold(text string, spaces bool) string {
+	text = strings.ToLower(text)
+	if spaces {
+		text = strings.Join(strings.Fields(text), " ")
+	}
+	return text
+}
+
+func containsAll(text string, terms []string, phrases bool) bool {
+	folded := fold(text, phrases)
 	for _, t := range terms {
-		if !strings.Contains(lower, t) {
+		if !strings.Contains(folded, t) {
 			return false
 		}
 	}

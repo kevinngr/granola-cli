@@ -6,7 +6,7 @@ One Go binary with no runtime dependencies, for macOS, Linux and Windows. Built 
 
 ```console
 $ granola search pricing discount
-2 of 214 meetings match "pricing discount" (last sync 12m ago)
+2 of 214 meetings match pricing + discount (last sync 12m ago)
 
 a1b2c3d4  2026-11-28  Acme renewal call
   [summary] - Agreed a 15% pricing discount for a two-year term
@@ -131,13 +131,22 @@ granola sync --since 3m            # only the last three months
 granola sync --no-transcripts      # notes and summaries only, much faster
 granola sync --full                # download every transcript again
 
-granola search pricing discount
+granola search pricing discount              # both words, close together
+granola search "pricing discount"            # the exact phrase
+granola search "next steps" budget           # a phrase and a word
 granola search onboarding --in notes         # titles, notes and summaries only
 granola search "next steps" --in transcript  # spoken words only
 granola search budget --since 30d --limit 20
 ```
 
-Search is literal and case-insensitive. Every word of the query must appear close together: in the title, on one line of the notes or summary, or within three consecutive transcript lines. Results rank title matches first, then notes and summaries, then transcripts.
+Search is literal and case-insensitive.
+
+- **Words** must all appear close together: in the title, on one line of the notes or summary, or within three consecutive transcript lines.
+- **Words in quotes** are a phrase: they must follow each other exactly. In a transcript a phrase may run from the end of one line into the next, because speech is cut into lines wherever the speaker paused.
+
+The first line of the result shows how the search was read: `pricing + discount` for two words, `"pricing discount"` for a phrase. When a phrase is found nowhere but its words are close together somewhere, the result says how many meetings the search without the quotes finds.
+
+Results rank title matches first, then notes and summaries, then transcripts.
 
 Search covers what was synced. Run `granola sync` to pick up new meetings.
 
@@ -157,7 +166,7 @@ Add `--json` or `--agent` to any command. Both write JSON to stdout.
 
 ```bash
 granola --agent meetings --since 7d | jq -r '.meetings[] | "\(.id) \(.title)"'
-granola --agent search "renewal" --limit 5
+granola --agent search renewal --limit 5
 granola --agent meeting <id> --transcript
 ```
 
@@ -191,6 +200,8 @@ Each meeting carries these fields besides its title, date and people:
 | `recorded_by_me` | whether the note is yours. Absent before the first sync |
 | `owner_id` | the recorder's Granola user ID |
 | `calendar_event_id` | the same in every note of one calendar event. Group by it to find duplicate recordings |
+
+**Searching.** `granola search` says how it read the query: `terms` lists the words and phrases, a phrase being a term with a space in it. Pass the words as separate arguments, `search renewal pricing`, unless you mean an exact phrase: one quoted argument, `search "renewal pricing"`, only matches those words in that order. When a phrase is found nowhere but its words are close together somewhere, `hint` says how many meetings the search without the quotes finds.
 
 **Reading many meetings.** Run `granola sync` once, then add `--cached` to `granola meeting` and `granola transcript`. Each call then takes milliseconds and sends nothing to Granola.
 

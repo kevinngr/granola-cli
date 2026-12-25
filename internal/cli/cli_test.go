@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1275,12 +1276,72 @@ func TestReadsReturnNothingAfterTheSessionIsGone(t *testing.T) {
 	}
 }
 
+// Words all have to be there, close together. A quoted argument is a phrase:
+// its words have to follow each other. The first line of the result says
+// which of the two a search was read as.
+func TestSearchReadsAQuotedArgumentAsAPhrase(t *testing.T) {
+	setup(t)
+	mustRun(t, "sync")
+	first := func(args ...string) string {
+		line, _, _ := strings.Cut(mustRun(t, append([]string{"search"}, args...)...), " (last sync")
+		return line
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"pricing", "discount"}, `1 of 2 meetings match pricing + discount`},
+		{[]string{"pricing discount"}, `0 of 2 meetings match "pricing discount"`},
+		{[]string{"enterprise tier"}, `1 of 2 meetings match "enterprise tier"`},
+		// From the end of one utterance into the next.
+		{[]string{"about pricing. The enterprise"}, `1 of 2 meetings match "about pricing. The enterprise"`},
+		{[]string{"enterprise tier", "pricing"}, `1 of 2 meetings match "enterprise tier" + pricing`},
+		{[]string{"tier enterprise", "pricing"}, `0 of 2 meetings match "tier enterprise" + pricing`},
+	} {
+		if got := first(c.args...); got != c.want {
+			t.Errorf("search %q: %q, want %q", c.args, got, c.want)
+		}
+	}
+
+	// A phrase that is nowhere points at the search without the quotes,
+	// when that one finds something.
+	const hint = "Without the quotes, 1 meeting has these words close together."
+	if out := mustRun(t, "search", "pricing discount"); !strings.Contains(out, "\n\n"+hint) {
+		t.Errorf("no hint for a phrase whose words are close together: %s", out)
+	}
+	for _, args := range [][]string{{"search", "nowhere at all"}, {"search", "nowhere"}, {"search", "enterprise tier"}} {
+		if out := mustRun(t, args...); strings.Contains(out, "Without the quotes") {
+			t.Errorf("%v: a hint that does not apply: %s", args, out)
+		}
+	}
+
+	var data struct {
+		Query string   `json:"query"`
+		Terms []string `json:"terms"`
+		Total int      `json:"total"`
+		Hint  string   `json:"hint"`
+	}
+	if err := json.Unmarshal([]byte(mustRun(t, "--agent", "search", "Enterprise  tier", "pricing")), &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Query != "Enterprise tier pricing" || !slices.Equal(data.Terms, []string{"Enterprise tier", "pricing"}) || data.Total != 1 || data.Hint != "" {
+		t.Errorf("JSON for a phrase and a word: %+v", data)
+	}
+	data.Hint = ""
+	if err := json.Unmarshal([]byte(mustRun(t, "--agent", "search", "pricing discount")), &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Total != 0 || data.Hint != hint {
+		t.Errorf("JSON for a phrase that is nowhere: %+v", data)
+	}
+}
+
 func TestEndOfOptionsMarkerKeepsLiteralArguments(t *testing.T) {
 	setup(t)
 	mustRun(t, "sync")
 	for _, literal := range []string{"--json", "--agent", "--help", "-h"} {
 		code, stdout, stderr := run(t, "search", "--", literal)
-		want := fmt.Sprintf("0 of 2 meetings match %q", literal)
+		want := "0 of 2 meetings match " + literal + " ("
 		if code != exitOK || !strings.Contains(stdout, want) {
 			t.Errorf("search -- %s: exit %d, stdout %q, stderr %q", literal, code, stdout, stderr)
 		}
