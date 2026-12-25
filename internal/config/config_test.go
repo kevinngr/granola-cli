@@ -1,8 +1,10 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -68,5 +70,27 @@ func TestSessionIsStoredPerAPIOrigin(t *testing.T) {
 	t.Setenv("GRANOLA_API_URL", "")
 	if creds, ok, err := LoadCredentials(); err != nil || !ok || creds != real {
 		t.Fatalf("the session for Granola's own API = %+v, %v, %v", creds, ok, err)
+	}
+}
+
+func TestSettingsAreStoredAndASpoiledFileIsNamed(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "granola")
+	t.Setenv("GRANOLA_HOME", home)
+	if s, err := LoadSettings(); err != nil || s.AutoSync != nil {
+		t.Fatalf("settings before any were stored = %+v, error %v", s, err)
+	}
+	on := true
+	if err := SaveSettings(Settings{AutoSync: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := LoadSettings(); err != nil || s.AutoSync == nil || !*s.AutoSync {
+		t.Fatalf("stored settings = %+v, error %v", s, err)
+	}
+	path := filepath.Join(home, "settings.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSettings(); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("a spoiled settings file: error %v, want one that names %s", err, path)
 	}
 }

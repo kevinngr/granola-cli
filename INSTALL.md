@@ -50,12 +50,13 @@ Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/kevinngr/gr
 Get-Content "$env:TEMP\install-granola.ps1"
 ```
 
-Read the script before you go on. Each one is under 100 lines, and this is all it should do:
+Read the script before you go on. Each one is under 130 lines, and this is all it should do:
 
 1. Work out which binary this machine needs.
 2. Download two files from this repository's GitHub releases: that binary and `checksums.txt`. It falls back to the GitHub CLI `gh` when the plain download fails.
 3. Compare the binary's SHA-256 with the one in `checksums.txt`, and stop if they differ.
 4. Put the binary in place and run `granola version`. On macOS and Linux that place is `~/.local/bin/granola`. On Windows it is `%LocalAppData%\Programs\granola\granola.exe`, and the script adds that folder to your user PATH.
+5. Run `granola setup`, which stores the answer to one question: whether to turn on auto sync. Step 3 shows it. The answer goes into `settings.json` in the CLI's own config folder.
 
 The macOS and Linux script also reads `GRANOLA_DIST_DIR`. When that is set, the two files come from a local folder instead of a download. It is there to test a build.
 
@@ -69,13 +70,28 @@ macOS and Linux:
 sh ~/install-granola.sh && rm ~/install-granola.sh
 ```
 
-It ends like this. The middle line only appears when the folder is not on your PATH yet:
+It ends like this, for a person at a terminal. The second line only appears when the folder is not on your PATH yet:
 
 ```console
-Installed granola 0.1.0 to /home/you/.local/bin/granola
+Installed granola 0.2.0 to /home/you/.local/bin/granola
 Add it to your PATH: export PATH="/home/you/.local/bin:$PATH"
+
+Auto sync: before granola meetings or granola search answers, check Granola for
+new meetings, when the local copy is more than 5 minutes old.
+Turn it on? [Y/n]
+Auto sync is on. Turn it off with: granola config auto-sync off
 Next: granola auth login
 ```
+
+**The auto sync question.** Press Enter or type `y` to turn it on, `n` to leave it off. The [README](README.md#auto-sync) says what it does and what it costs. The script asks only a person at a terminal, and only until they have answered once: an update does not ask again. `granola config auto-sync on` or `off` changes the answer at any time. A release from before auto sync has no question.
+
+**For an agent.** Ask the person this question yourself before you run the script, then pass their answer so the script has nothing to ask:
+
+```bash
+GRANOLA_AUTO_SYNC=on sh ~/install-granola.sh && rm ~/install-granola.sh    # or off
+```
+
+Without the variable the script does not ask a shell that is not a terminal, and auto sync stays off.
 
 Windows, in PowerShell:
 
@@ -93,12 +109,13 @@ Remove-Item "$env:TEMP\install-granola.ps1"
 
 Nobody has run the Windows install by hand yet. If a step fails, [open an issue](https://github.com/kevinngr/granola-cli/issues).
 
-Two settings change what the installer does:
+Three settings change what the installer does:
 
 | Setting | Effect |
 | --- | --- |
 | `GRANOLA_VERSION=v0.1.0` | Install that release instead of the latest |
 | `GRANOLA_BIN_DIR=/some/dir` | Install there instead of the default folder |
+| `GRANOLA_AUTO_SYNC=on` | Turn auto sync on, or with `off` leave it off, without the question |
 
 On macOS and Linux a setting goes in front of `sh`, for example `GRANOLA_VERSION=v0.1.0 sh ~/install-granola.sh`. In PowerShell, set it first: `$env:GRANOLA_VERSION = 'v0.1.0'`.
 
@@ -191,6 +208,8 @@ The first sync fetches every meeting and transcript, so it is the slowest run. L
 | `granola sync --since 3m` | the last three months are enough |
 | `granola sync --no-transcripts` | notes and summaries are enough. Much faster |
 
+To stop running `granola sync` by hand, turn on auto sync, if you did not at install: `granola config auto-sync on`. `granola meetings` and `granola search` then sync first when the local copy is more than 5 minutes old.
+
 The local copy is plain JSON files that hold your notes and transcripts. An agent says so and asks before the first sync. It runs a search only when the person asks for one: the results quote notes and transcripts, and they become part of its conversation.
 
 ## Using granola from an agent
@@ -199,6 +218,7 @@ The local copy is plain JSON files that hold your notes and transcripts. An agen
 - Exit codes: `0` success, `1` error, `2` wrong usage or an ambiguous ID, `3` sign-in required or the session was replaced, `4` not found.
 - `granola commands` prints the command catalog as JSON.
 - After a full sync, add `--cached` to `granola meeting` and `granola transcript`. They then answer from the local copy and send nothing to Granola.
+- With auto sync on, `granola meetings` and `granola search` may sync before they answer, which takes longer. When that sync failed they still answer, and `warnings` says so.
 - Whatever a command prints becomes part of the agent's conversation, and so goes to the model behind it. Keep that in mind for confidential meetings.
 
 The README has the details under [For scripts and agents](README.md#for-scripts-and-agents).
@@ -211,6 +231,8 @@ The README has the details under [For scripts and agents](README.md#for-scripts-
 | `install: checksum mismatch ...` (Windows: `Checksum mismatch ...`) | The download is damaged or was changed on the way. Run step 3 once more. If it happens again, stop and [open an issue](https://github.com/kevinngr/granola-cli/issues) |
 | `install: unsupported system ...` | In Git Bash or a similar shell on Windows: use the PowerShell commands instead. On any other system there is no binary. Building one with Go may work, as in the next row |
 | `install: unsupported processor ...` | There is no binary for this machine. With Go 1.24 or newer: `go install github.com/kevinngr/granola-cli/cmd/granola@latest`. That binary usually lands in `~/go/bin` and reports its version as `dev` |
+| `install: GRANOLA_AUTO_SYNC is on or off ...` | The variable holds another word. Set it to `on` or `off`, or leave it out |
+| `This release has no auto sync ...` | `GRANOLA_VERSION` names a release from before auto sync. The install itself worked |
 | `Permission denied`, or `install: cannot write to ...` | The install folder is not yours to write to. Pick one that is: `GRANOLA_BIN_DIR="$HOME/bin" sh ~/install-granola.sh`. Do not use `sudo` |
 | PowerShell refuses to run the script | A policy on this machine blocks script files. Do not work around it. Download the binary from the releases page instead, as the README describes under [Other ways to install](README.md#install) |
 | The shell does not know `granola` | The install folder is not on your PATH. See step 4 |
@@ -223,12 +245,14 @@ The README has the details under [For scripts and agents](README.md#for-scripts-
 | `LOGIN_FAILED` with another message | The message says what to do. Most often the pasted address was cut short or came from an earlier attempt: run `granola auth login` again and paste the whole address from the browser's address bar |
 | `AUTH_REQUIRED` | Run `granola auth login` |
 | `NOT_SYNCED` | Run `granola sync` before `granola search` |
+| `Warning: Auto sync failed ...` | The command still answered, from the older local copy. The warning names the cause, for example no connection. `granola config auto-sync off` stops the attempts |
+| `Warning: Auto sync is waiting for you to run granola sync once ...` | The local copy was last synced by release 0.1.0. Run `granola sync` once |
 
 The README covers more error codes under [Troubleshooting](README.md#troubleshooting).
 
 ## Update and uninstall
 
-**Update:** repeat steps 2 and 3, with the same `GRANOLA_BIN_DIR` if you set one. The session and the local copy stay. The installer only replaces a binary in the folder it installs to. A copy from somewhere else, such as one built with `go install`, stays where it is and may still come first on your PATH.
+**Update:** repeat steps 2 and 3, with the same `GRANOLA_BIN_DIR` if you set one. The session, the settings and the local copy stay. After an update from release 0.1.0, run `granola sync` once: auto sync waits for it, because 0.1.0 did not record what its sync covered. The installer only replaces a binary in the folder it installs to. A copy from somewhere else, such as one built with `go install`, stays where it is and may still come first on your PATH.
 
 **Uninstall** on macOS and Linux:
 

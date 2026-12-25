@@ -46,6 +46,8 @@ var catalog = []command{
 	{Name: "transcript", Usage: "granola transcript <id> [flags]", Summary: "Print the full transcript of one meeting", Flags: []string{"--timestamps", "--source me|them (one side of the call)", "--cached"}},
 	{Name: "search", Usage: "granola search <query> [flags]", Summary: "Search titles, notes, summaries and transcripts in the local copy: every word has to match, and \"quoted words\" as an exact phrase (run granola sync first)", Flags: []string{"--limit N (default 10)", "--in notes|transcript", "--date DATE (one day)", "--since DATE", "--until DATE", "--hits N (passages per meeting, default 3)"}},
 	{Name: "sync", Usage: "granola sync [flags]", Summary: "Download meetings and transcripts to the local copy that search reads", Flags: []string{"--since DATE", "--no-transcripts", "--full (refetch every transcript)"}},
+	{Name: "config", Usage: "granola config [auto-sync on|off]", Summary: "Show or change the settings. With auto sync on, meetings and search sync first " + autoSyncRule},
+	{Name: "setup", Usage: "granola setup", Summary: "Ask once, and only a person at a terminal, whether to turn on auto sync. GRANOLA_AUTO_SYNC=on|off answers instead (the installer runs this)"},
 	{Name: "folders", Usage: "granola folders", Summary: "List folders"},
 	{Name: "workspaces", Usage: "granola workspaces", Summary: "List workspaces"},
 	{Name: "commands", Usage: "granola commands", Summary: "Print this command catalog as JSON"},
@@ -87,10 +89,14 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return a.outputStatus(usage(stdout), exitOK)
 	}
-	// Search is entirely local. Keep the OS's normal Ctrl+C handling
+	// Search reads the local copy. Keep the OS's normal Ctrl+C handling
 	// while loading and scanning a large archive.
 	if rest[0] == "search" {
 		return a.search(rest[1:])
+	}
+	// Setup waits for an answer, and Ctrl+C at the question has to end it.
+	if rest[0] == "setup" {
+		return a.setup(rest[1:])
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -112,6 +118,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return a.transcript(ctx, rest)
 	case "sync":
 		return a.sync(ctx, rest)
+	case "config":
+		return a.config(rest)
 	case "folders":
 		return a.folders(ctx, rest)
 	case "workspaces":
@@ -141,6 +149,8 @@ func usage(out io.Writer) error {
 	fmt.Fprintln(w, "IDs: a full meeting ID or any unique prefix of one.")
 	fmt.Fprintln(w, "Reading many meetings: run granola sync once, then add --cached to meeting and")
 	fmt.Fprintln(w, "transcript. They then answer from the local copy, and granola search works.")
+	fmt.Fprintln(w, "Auto sync: after granola config auto-sync on, meetings and search sync first,")
+	fmt.Fprintln(w, autoSyncRule+". --cached never syncs.")
 	fmt.Fprintln(w, "Debugging: GRANOLA_DEBUG=1 logs each API request to stderr; 2 adds response bodies.")
 	return w.Flush()
 }
@@ -569,13 +579,28 @@ func (a *app) meetings(ctx context.Context, args []string) int {
 	// seconds. A copy written before folders and workspaces were stored
 	// cannot answer those filters, so they read Granola until the next sync.
 	local := cached || (flags["live"] == "" && !state.LastSync.IsZero() && (folder == "" || index.HasFolders) && (workspace == "" || index.HasWorkspaces))
+	warnings := []string{}
+	// --cached promises no network, so only a plain listing syncs first.
+	if local && !cached {
+		due, err := autoSyncDue(st)
+		if err != nil {
+			return a.failErr(err)
+		}
+		if due {
+			synced, err := a.autoSync(ctx, st)
+			if err != nil {
+				return a.failErr(err)
+			}
+			warnings = append(warnings, synced...)
+			state, index = st.State(), st.Index()
+		}
+	}
 
 	var (
 		client     *api.Client
 		generation = st.Generation()
 		owner      = state.Owner
 		complete   = true
-		warnings   = []string{}
 		candidates []api.Meeting
 	)
 	if local {
@@ -1024,6 +1049,22 @@ func (a *app) search(args []string) int {
 	if state.LastSync.IsZero() {
 		return a.fail("NOT_SYNCED", "There is no local copy of your meetings yet.", "Run granola sync.", exitError)
 	}
+	due, err := autoSyncDue(st)
+	if err != nil {
+		return a.failErr(err)
+	}
+	var warnings []string
+	if due {
+		// Only this sync talks to Granola, so only it turns Ctrl+C into a
+		// cancellation. The search after it keeps the OS's handling.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		warnings, err = a.autoSync(ctx, st)
+		stop()
+		if err != nil {
+			return a.failErr(err)
+		}
+		state = st.State()
+	}
 	all, err := st.All()
 	if err != nil {
 		return a.failErr(err)
@@ -1058,6 +1099,9 @@ func (a *app) search(args []string) int {
 	}
 
 	var b strings.Builder
+	for _, w := range warnings {
+		fmt.Fprintf(&b, "Warning: %s\n\n", w)
+	}
 	fmt.Fprintf(&b, "%d of %d meetings match %s (last sync %s)\n", total, len(meetings), describeTerms(terms), age(state.LastSync))
 	if hint != "" {
 		fmt.Fprintf(&b, "\n%s\n", hint)
@@ -1078,6 +1122,9 @@ func (a *app) search(args []string) int {
 	data := map[string]any{"query": strings.Join(terms, " "), "terms": terms, "total": total, "searched": len(meetings), "last_sync": state.LastSync, "results": results}
 	if hint != "" {
 		data["hint"] = hint
+	}
+	if len(warnings) > 0 {
+		data["warnings"] = warnings
 	}
 	return a.result(st.Generation(), data, b.String())
 }

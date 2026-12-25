@@ -26,7 +26,7 @@ e5f6a7b8  2026-11-20  Q4 planning
 
 The Granola MCP answers a simple question in several slow round trips: find the meeting, read the notes, search the transcript. This CLI does two things differently.
 
-- **It keeps a local copy.** `granola sync` downloads your meetings and transcripts once. After that, `granola meetings`, `granola search` and every `--cached` command answer instantly, with no network.
+- **It keeps a local copy.** `granola sync` downloads your meetings and transcripts once. After that, `granola meetings`, `granola search` and every `--cached` command answer instantly, with no network. With [auto sync](#auto-sync) on, the CLI keeps that copy fresh for you.
 - **One call returns everything.** `granola meeting <id>` gives you the people, your notes and the AI summary together, and the transcript too with `--transcript`.
 
 It is read-only by design. It cannot edit notes, folders or sharing.
@@ -43,7 +43,7 @@ granola meetings --since 7d             # list the last week
 granola meeting a1b2c3d4 --transcript   # one meeting, everything in one call
 ```
 
-Run `granola sync` again whenever you want the newest meetings: it only fetches what changed.
+Run `granola sync` again whenever you want the newest meetings. It reads the list of meetings again and downloads only the transcripts that are new or changed. Or turn on [auto sync](#auto-sync), and listing and searching do it for you.
 
 ```bash
 granola sync && granola meetings --date today
@@ -61,6 +61,8 @@ granola sync && granola meetings --date today
 | `granola transcript <id>` | Print the full transcript |
 | `granola sync` | Download or refresh the local copy |
 | `granola search <query>` | Search titles, notes, summaries and transcripts in the local copy |
+| `granola config` | Show the settings. `granola config auto-sync on` turns on [auto sync](#auto-sync) |
+| `granola setup` | Ask whether to turn on auto sync. The installer runs it |
 | `granola folders` | List folders |
 | `granola workspaces` | List workspaces |
 | `granola commands` | Print the command catalog as JSON |
@@ -130,7 +132,7 @@ Granola records which audio source spoke, not who: the recorder's microphone, an
 ### Sync and search
 
 ```bash
-granola sync                       # everything; later runs only fetch what changed
+granola sync                       # everything; later runs skip the transcripts they have
 granola sync --since 3m            # only the last three months
 granola sync --no-transcripts      # notes and summaries only, much faster
 granola sync --full                # download every transcript again
@@ -152,7 +154,27 @@ The first line of the result shows how the search was read: `pricing + discount`
 
 Results rank title matches first, then notes and summaries, then transcripts.
 
-Search covers what was synced. Run `granola sync` to pick up new meetings.
+Search covers what was synced. Run `granola sync` to pick up new meetings, or turn on auto sync.
+
+### Auto sync
+
+Auto sync is off until you turn it on. With it on, you no longer run `granola sync` yourself:
+
+```bash
+granola config auto-sync on    # or off
+granola config                 # show the setting
+```
+
+`granola meetings` and `granola search` then look at the age of the local copy first. When it is more than 5 minutes old they sync, then answer. While that runs they print `Checking Granola for new meetings...` to stderr. A sync that just ran is not repeated, so several commands in a row cost one sync.
+
+- **It repeats your last sync.** After `granola sync --since 3m` or `granola sync --no-transcripts`, an automatic sync keeps to the same limits. It never downloads more than you chose to keep.
+- **It needs a first sync.** Auto sync refreshes a local copy. It does not make one: run `granola sync` once.
+- **A copy from release 0.1.0 needs one more.** That release did not record what its sync covered. Until you run `granola sync` once on a newer release, auto sync sends nothing and the command shows a warning that says so.
+- **`--cached` never syncs.** `granola meetings --cached`, `granola meeting <id> --cached` and `granola transcript <id> --cached` send nothing to Granola, with auto sync on or off.
+- **A failed sync does not stop the command.** Offline, for example, the command answers from the copy it has and puts a warning above the result, and in `warnings` in JSON. It tries again after 5 minutes. A sync that worked only in part, for example when one transcript failed to download, shows its warnings the same way.
+- **What it costs.** Each sync asks Granola for the whole list of meetings again: one request per 100 meetings you recorded, one per 50 shared with you, and one per new or changed transcript. The larger the account, the longer that one command waits.
+
+The installer asks about auto sync once, when a person runs it at a terminal. See [Install](#install).
 
 ### IDs and dates
 
@@ -209,6 +231,8 @@ Each meeting carries these fields besides its title, date and people:
 
 **Reading many meetings.** Run `granola sync` once, then add `--cached` to `granola meeting` and `granola transcript`. Each call then takes milliseconds and sends nothing to Granola.
 
+**Auto sync.** With [auto sync](#auto-sync) on, `granola meetings` and `granola search` may sync before they answer. Their JSON is the same. `warnings` says when that sync failed, when it worked only in part, and when auto sync is waiting for one `granola sync`. After a failed sync the data comes from the older copy. `granola search` has a `warnings` field only when there is a warning.
+
 ## Install
 
 macOS and Linux:
@@ -228,10 +252,13 @@ The script downloads the binary for your machine from the [latest release](https
 - **macOS and Linux:** the binary goes to `~/.local/bin`. If your shell does not find `granola` afterwards, add that folder to your PATH: the script prints the line.
 - **Windows:** the binary goes to `%LocalAppData%\Programs\granola`, and the script adds that folder to your PATH. Open a new terminal to use it.
 
+At the end the script asks one question: whether to turn on [auto sync](#auto-sync). It asks only when a person runs it at a terminal, and only until they have answered once. Without an answer auto sync stays off.
+
 | Setting | Effect |
 | --- | --- |
 | `GRANOLA_VERSION=v0.1.0` | Install that release instead of the latest |
 | `GRANOLA_BIN_DIR=/some/dir` | Install there instead of `~/.local/bin` (Windows: `%LocalAppData%\Programs\granola`) |
+| `GRANOLA_AUTO_SYNC=on` | Turn auto sync on, or with `off` leave it off, without the question |
 
 A setting goes in front of the shell that runs the script, for example `curl -fsSL ... | GRANOLA_VERSION=v0.1.0 sh`.
 
@@ -280,7 +307,7 @@ The CLI gets its own session. It does not read or change the desktop app's store
 
 | What | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Session, `credentials.json` | `~/.config/granola-cli/` | `~/.config/granola-cli/` | `%AppData%\granola-cli\` |
+| Session `credentials.json`, settings `settings.json` | `~/.config/granola-cli/` | `~/.config/granola-cli/` | `%AppData%\granola-cli\` |
 | Local copy of meetings | `~/Library/Caches/granola-cli/` | `~/.cache/granola-cli/` | `%LocalAppData%\granola-cli\` |
 
 `GRANOLA_HOME=/some/dir` moves both under one directory.
@@ -289,7 +316,7 @@ The CLI gets its own session. It does not read or change the desktop app's store
 - **The local copy is plain JSON.** It holds your notes and transcripts, so treat that directory like the meetings themselves.
 - **Each API origin has its own session.** The session is only used with the server that issued it. With `GRANOLA_API_URL` set to another server, the CLI is simply not signed in there, and never sends that server your Granola tokens.
 - **Each Granola account has its own copy.** Signing in as someone else starts from an empty copy and never shows the previous account's meetings.
-- **Signing out deletes it.** `granola auth logout` removes the session and that account's local copy together.
+- **Signing out deletes it.** `granola auth logout` removes the session and that account's local copy together. The settings stay.
 
 ## Running commands at the same time
 
@@ -297,14 +324,14 @@ Commands can run in parallel, for example several agents at once. They coordinat
 
 - Sign-in, sign-out and token refresh never interleave.
 - If you sign out, or sign in again, while a command is running, that command stops with `SESSION_REPLACED` and writes nothing to the local copy. This applies even when you sign in again as the same account. Run the command again.
-- Only one `granola sync` runs per account. A second one exits at once with `SYNC_RUNNING`.
+- Only one `granola sync` runs per account. A second one exits at once with `SYNC_RUNNING`. An automatic sync that meets a running one steps aside: its command answers from the local copy, with a warning.
 
 ## Limits
 
 - **Read-only.** No editing of notes, folders or sharing.
 - **Shared meetings need a folder.** Granola's own listing returns only the meetings you recorded. The CLI finds the ones teammates shared through the folders you can see. A shared meeting that sits in no folder is not found.
 - **A live listing is slow on a shared account.** `granola meetings --live` reads every meeting before it sorts and applies `--limit`, and Granola only returns shared meetings with their full content. Expect about 1.5 seconds per 100 shared meetings. The local copy answers the same question in a fraction of a second.
-- **The local copy is as old as the last sync.** A meeting from after it appears once you run `granola sync`, or with `--live`.
+- **The local copy is as old as the last sync.** A meeting from after it appears once you run `granola sync`, or with `--live`. With [auto sync](#auto-sync) on, that is at most 5 minutes behind for `granola meetings` and `granola search`.
 - **IDs from the Granola MCP do not work.** The MCP server names meetings with IDs such as `not_1a2b3c`. Granola's API, which the CLI uses, has its own IDs and no way to convert. Find the meeting by title or date instead.
 - **Short IDs can cost a lookup.** After a full `granola sync`, a prefix of 8 or more characters is resolved from the local copy for free. A shorter prefix, or any prefix before a full sync, is first checked against the whole account.
 - **No upcoming meetings.** Only meetings that already have a note.
@@ -316,6 +343,8 @@ Commands can run in parallel, for example several agents at once. They coordinat
 | --- | --- |
 | `AUTH_REQUIRED` | Run `granola auth login` |
 | `NOT_SYNCED` | Run `granola sync` before searching |
+| `Warning: Auto sync failed ...` | The command still answered, from the older local copy. The warning names the cause. `granola config auto-sync off` stops the attempts |
+| `Warning: Auto sync is waiting for you to run granola sync once ...` | The local copy was last synced by release 0.1.0, which did not record what its sync covered. Run `granola sync` once |
 | `AMBIGUOUS_ID` | Use more characters of the ID |
 | `UNSUPPORTED_ID` | That ID comes from the Granola MCP. Find the meeting with `granola meetings --search` or `--date` |
 | `LOOKUP_INCOMPLETE` | The CLI could not check every meeting for a short ID. Use the full ID, or run `granola sync` |

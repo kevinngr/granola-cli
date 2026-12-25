@@ -8,7 +8,13 @@
 #   $env:GRANOLA_VERSION   release tag to install, e.g. v0.1.0 (default: latest)
 #   $env:GRANOLA_BIN_DIR   where to put the binary
 #                          (default: %LOCALAPPDATA%\Programs\granola)
+#   $env:GRANOLA_AUTO_SYNC on or off: answers the auto sync question, so it
+#                          is not asked (see the end of this script)
 $ErrorActionPreference = 'Stop'
+
+if ($env:GRANOLA_AUTO_SYNC -and $env:GRANOLA_AUTO_SYNC -notin @('on', 'off')) {
+    throw "GRANOLA_AUTO_SYNC is on or off, not `"$($env:GRANOLA_AUTO_SYNC)`"."
+}
 
 $repo = 'kevinngr/granola-cli'
 $binDir = if ($env:GRANOLA_BIN_DIR) { $env:GRANOLA_BIN_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\granola' }
@@ -66,6 +72,20 @@ try {
     if (($userPath -split ';') -notcontains $binDir) {
         [Environment]::SetEnvironmentVariable('Path', "$userPath;$binDir", 'User')
         Write-Output "Added $binDir to your PATH. Open a new terminal to use it."
+    }
+
+    # granola setup stores the answer to one question: whether to turn on
+    # auto sync, which makes granola meetings and granola search check Granola
+    # for new meetings before they answer. It asks only a person at a
+    # terminal, and only until they have answered once. GRANOLA_AUTO_SYNC
+    # answers in the person's place. A release from before auto sync has no
+    # setup command.
+    if ((& $target commands) -match '"setup"') {
+        & $target setup
+        if ($LASTEXITCODE -ne 0) { throw 'granola setup failed.' }
+    }
+    elseif ($env:GRANOLA_AUTO_SYNC) {
+        Write-Output 'This release has no auto sync, so GRANOLA_AUTO_SYNC was ignored.'
     }
     Write-Output 'Next: granola auth login'
 }
