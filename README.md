@@ -1,5 +1,7 @@
 # granola
 
+![granola-cli: your Granola meetings, from the terminal. A terminal window shows a search for "pricing discount" with two matching meetings.](assets/social-preview@2x.png)
+
 Read your [Granola](https://www.granola.ai/) meetings from the terminal: list them, open one with its notes, summary and transcript, and search everything offline.
 
 One Go binary with no runtime dependencies, for macOS, Linux and Windows. Built for people and for coding agents.
