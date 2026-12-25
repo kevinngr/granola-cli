@@ -98,7 +98,7 @@ func stubDefaultBrowser(t *testing.T, found browser, ok bool) *atomic.Int32 {
 	lookup := defaultBrowser
 	t.Cleanup(func() { defaultBrowser = lookup })
 	var calls atomic.Int32
-	defaultBrowser = func(context.Context) (browser, bool) {
+	defaultBrowser = func(context.Context, string) (browser, bool) {
 		calls.Add(1)
 		return found, ok
 	}
@@ -397,7 +397,7 @@ func TestLoginCancelledDuringTheBrowserLookupOpensNothing(t *testing.T) {
 	defer cancel()
 	lookup := defaultBrowser
 	t.Cleanup(func() { defaultBrowser = lookup })
-	defaultBrowser = func(context.Context) (browser, bool) {
+	defaultBrowser = func(context.Context, string) (browser, bool) {
 		cancel()
 		return browser{}, false
 	}
@@ -414,6 +414,31 @@ func TestLoginCancelledDuringTheBrowserLookupOpensNothing(t *testing.T) {
 	}
 	if launched {
 		t.Error("the browser was opened after sign-in was cancelled")
+	}
+}
+
+// The browser that is looked up is the one that opens the sign-in address,
+// which macOS can choose differently for http and https.
+func TestLoginLooksUpTheBrowserForTheAddressItOpens(t *testing.T) {
+	t.Setenv("GRANOLA_API_URL", "http://127.0.0.1:1")
+	var lookedUp, opened string
+	lookup := defaultBrowser
+	t.Cleanup(func() { defaultBrowser = lookup })
+	defaultBrowser = func(_ context.Context, address string) (browser, bool) {
+		lookedUp = address
+		return browser{}, false
+	}
+	launch := launchBrowser
+	t.Cleanup(func() { launchBrowser = launch })
+	launchBrowser = func(address string) error {
+		opened = address
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = Login(ctx, LoginOptions{ReadBrowser: true, In: strings.NewReader(""), Err: io.Discard})
+	if opened == "" || lookedUp != opened {
+		t.Errorf("looked up the browser for %q, but opened %q", lookedUp, opened)
 	}
 }
 

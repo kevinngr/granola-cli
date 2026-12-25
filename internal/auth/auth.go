@@ -235,7 +235,7 @@ func Login(ctx context.Context, o LoginOptions) (config.Credentials, error) {
 	var reads browser
 	auto := false
 	if o.ReadBrowser {
-		reads, auto = defaultBrowser(ctx)
+		reads, auto = defaultBrowser(ctx, authURL)
 		if ctx.Err() != nil {
 			return config.Credentials{}, ctx.Err()
 		}
@@ -593,11 +593,13 @@ type browser struct {
 }
 
 // defaultBrowserScript prints the bundle ID and the file name of the
-// application macOS opens web addresses with. It asks macOS, not the
-// application, so it starts nothing and needs no permission.
+// application macOS opens the address in its first argument with. It asks
+// macOS, not the application, so it starts nothing and needs no permission.
 const defaultBrowserScript = `ObjC.import("AppKit");
-var app = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("https://www.granola.ai/"));
-app.isNil() ? "" : $.NSBundle.bundleWithURL(app).bundleIdentifier.js + "\n" + app.lastPathComponent.js;`
+function run(argv) {
+	var app = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString(argv[0]));
+	return app.isNil() ? "" : $.NSBundle.bundleWithURL(app).bundleIdentifier.js + "\n" + app.lastPathComponent.js;
+}`
 
 // canListTabsScript only defines a handler. Running it compiles the request
 // for tabs against the application's own vocabulary and sends the
@@ -661,16 +663,31 @@ func parseDefaultBrowser(out string) (browser, bool) {
 // sign-in page opens.
 const browserCheck = 5 * time.Second
 
-// defaultBrowser returns the application macOS opens web addresses with,
-// when it can list its tabs. It reports false on other platforms, and for a
-// browser that cannot. It is a variable so tests do not run scripts.
-var defaultBrowser = func(ctx context.Context) (browser, bool) {
+// defaultBrowser returns the application macOS opens address with, when it
+// can list its tabs. It reports false on other platforms, and for a browser
+// that cannot. It is a variable so tests do not run scripts.
+var defaultBrowser = func(ctx context.Context, address string) (browser, bool) {
 	if runtime.GOOS != "darwin" {
+		return browser{}, false
+	}
+	// macOS picks the browser by scheme, so a fixed address with the same
+	// scheme stands in for the real one.
+	u, err := url.Parse(address)
+	if err != nil {
+		return browser{}, false
+	}
+	var sample string
+	switch u.Scheme {
+	case "https":
+		sample = "https://www.granola.ai/"
+	case "http":
+		sample = "http://www.granola.ai/"
+	default:
 		return browser{}, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, browserCheck)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", defaultBrowserScript).Output()
+	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", defaultBrowserScript, sample).Output()
 	if err != nil {
 		return browser{}, false
 	}
