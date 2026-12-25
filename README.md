@@ -33,6 +33,8 @@ It is read-only by design. It cannot edit notes, folders or sharing.
 
 ## Quick start
 
+[Install](#install) the CLI first, then:
+
 ```bash
 granola auth login                      # sign in through the browser, once
 granola sync                            # download meetings and transcripts
@@ -221,7 +223,10 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/kevinngr/granola-cli/main/scripts/install.ps1 | iex
 ```
 
-The script downloads the binary for your machine from the [latest release](https://github.com/kevinngr/granola-cli/releases/latest), verifies it against the release checksums, and puts it on your PATH. Run it again to update.
+The script downloads the binary for your machine from the [latest release](https://github.com/kevinngr/granola-cli/releases/latest), verifies it against the release checksums, and installs it. Run it again to update.
+
+- **macOS and Linux:** the binary goes to `~/.local/bin`. If your shell does not find `granola` afterwards, add that folder to your PATH: the script prints the line.
+- **Windows:** the binary goes to `%LocalAppData%\Programs\granola`, and the script adds that folder to your PATH. Open a new terminal to use it.
 
 | Setting | Effect |
 | --- | --- |
@@ -230,7 +235,11 @@ The script downloads the binary for your machine from the [latest release](https
 
 A setting goes in front of the shell that runs the script, for example `curl -fsSL ... | GRANOLA_VERSION=v0.1.0 sh`.
 
-**Coding agents:** do not pipe a download into a shell. Save the script to a file, read it, then run it.
+**Step by step:** [INSTALL.md](INSTALL.md) walks through the install, sign-in and the first result, with fixes for the common failures.
+
+**Coding agents:** follow [INSTALL.md](INSTALL.md). Do not pipe a download into a shell: save the script to a file, read it, then run it. To hand the install to an agent, tell it:
+
+> Install the granola CLI by following https://raw.githubusercontent.com/kevinngr/granola-cli/main/INSTALL.md
 
 <details>
 <summary>Other ways to install</summary>
